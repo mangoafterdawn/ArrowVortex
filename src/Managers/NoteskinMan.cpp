@@ -144,24 +144,33 @@ static void ParseSpriteAttrib(const XmrNode* node, const char* attrib, int* dst,
 }
 
 static void SetUVS(const Texture& tex, SpriteTransform& t, BatchSprite& spr) {
-    spr.width = (t.w >= 0) ? t.w : 64;
-    spr.height = (t.h >= 0) ? t.h : 64;
+    spr.width  = (t.w >= 0) ? t.w : 64;
+    spr.height = (t.h >= 0) ? t.h : 64;   // stays 0 when t.h == 0
 
     if (tex.size().x == 0 || tex.size().y == 0) {
         float tmp[8] = {0, 0, 1, 0, 0, 1, 1, 1};
         memcpy(spr.uvs, tmp, sizeof(float) * 8);
     } else {
-        double du = 1.0f / static_cast<double>(tex.size().x);
-        double dv = 1.0f / static_cast<double>(tex.size().y);
+        double du = 1.0 / static_cast<double>(tex.size().x);
+        double dv = 1.0 / static_cast<double>(tex.size().y);
+
+        double tileW = (spr.width  > 0) ? static_cast<double>(spr.width)  : 64.0;
+        double tileH = (spr.height > 0) ? static_cast<double>(spr.height) : 64.0;
+
+        // For size=W,0 bodies, XMR src Y is the vertical center of the 64px cell.
+        double srcY = (t.h == 0)
+            ? (static_cast<double>(t.y) - 32.0)
+            : static_cast<double>(t.y);
+
         double ul = du * static_cast<double>(t.x),
-               ur = ul + du * static_cast<double>(spr.width);
-        double vt = dv * static_cast<double>(t.y),
-               vb = vt + dv * static_cast<double>(spr.height);
+               ur = ul + du * tileW;
+        double vt = dv * srcY,
+               vb = vt + dv * tileH;
+
         double uvs[8] = {ul, vt, ur, vt, ul, vb, ur, vb};
         for (int i = 0; i < 8; ++i) spr.uvs[i] = static_cast<float>(uvs[i]);
 
         // handle rotation.
-        float* p = spr.uvs;
         if (t.rot == 90) {
             spr.rotateUVs(BatchSprite::ROT_RIGHT_90);
         } else if (t.rot == 180) {

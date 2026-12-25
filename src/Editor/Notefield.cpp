@@ -669,16 +669,67 @@ struct NotefieldImpl : public Notefield {
 
                 int bodyY = noteskin->holdY[index] * signedScale / 256;
                 int tailH = tail.height * signedScale / 512;
+                int tailEdgeY = by + bodyY;
 
-                // If we are doing chart preview, only show the part of the tail
-                // past the targets, and don't show the arrow
+                auto drawBody = [&](int headY) {
+                    if (body.height == 0) {
+                        int totalLen = headY - tailEdgeY;
+                        int absLen = std::abs(totalLen);
+                        if (absLen <= 0) return;
+                        int dir = (totalLen > 0) ? 1 : -1;
+
+                        double scaleF = std::abs(signedScale) / 256.0;
+                        if (scaleF <= 0.0) return;
+                        double tileScreenH = 64.0 * scaleF;
+                        if (tileScreenH < 1.0) tileScreenH = 1.0;
+
+                        double pos = 0.0;
+                        int prevY = tailEdgeY;
+
+                        while (true) {
+                            double rem = absLen - pos;
+                            if (rem <= 0.5) break;
+
+                            if (rem >= tileScreenH - 1e-6) {
+                                pos += tileScreenH;
+                                int nextY = tailEdgeY + static_cast<int>(std::lround(pos * dir));
+                                if ((dir > 0 && nextY > headY) || (dir < 0 && nextY < headY)) {
+                                    nextY = headY;
+                                }
+                                body.draw(&batch, x, nextY, prevY);
+                                prevY = nextY;
+                            } else {
+                                int nextY = headY;
+                                int chunkScreen = std::abs(nextY - prevY);
+                                double frac = (chunkScreen / scaleF) / 64.0;
+                                if (frac > 1.0) frac = 1.0;
+
+                                if (frac > 0.0) {
+                                    BatchSprite tile = body;
+                                    float f = static_cast<float>(frac);
+                                    tile.uvs[0] = body.uvs[4] + (body.uvs[0] - body.uvs[4]) * f;
+                                    tile.uvs[1] = body.uvs[5] + (body.uvs[1] - body.uvs[5]) * f;
+                                    tile.uvs[2] = body.uvs[6] + (body.uvs[2] - body.uvs[6]) * f;
+                                    tile.uvs[3] = body.uvs[7] + (body.uvs[3] - body.uvs[7]) * f;
+                                    tile.draw(&batch, x, nextY, prevY);
+                                }
+                                break;
+                            }
+                        }
+                    } else {
+                        body.draw(&batch, x, headY, by + bodyY);
+                    }
+                };
+
+                // Only show the part of the tail past the targets, and don't
+                // show the arrow.
                 if (isPreview && currentRow >= note.row &&
                     currentRow <= note.endrow) {
-                    body.draw(&batch, x, targetY + bodyY, by + bodyY);
+                    drawBody(targetY + bodyY);
                     tail.draw(&batch, x, by - tailH, by + tailH);
                     continue;
                 } else {
-                    body.draw(&batch, x, y + bodyY, by + bodyY);
+                    drawBody(y + bodyY);
                     tail.draw(&batch, x, by - tailH, by + tailH);
                 }
             }

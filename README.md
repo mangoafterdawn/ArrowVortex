@@ -22,6 +22,7 @@ This fork contains a couple changes and additions to the editor in its `sections
     - The user can change properties of this section before fully placing it down to prevent overwriting already written sections.
     - **Properties**
       - Name (default Section `n`)
+      - Color (default random)
       - Horizontal / Vertical mirror (toggle)
       - Note shifting by any quantization.
       - Crop section start / end
@@ -30,7 +31,7 @@ This fork contains a couple changes and additions to the editor in its `sections
     - A song's structure is usually consistent, but also evolves and progresses. When a section's copies are edited, the changes will stay local to that copy. Modifiers are applied afterward, so future tweaks to the mirror and quantization shifting will keep the edited notes in the expected place.
     - Hold shift and hover over a section's top-right corner to delete it.
       - This does not delete the notes within the section. It just deletes the section itself.
-    - If a section has local edits, those edits can be reverted by clicking the refresh icon that replaces the (*) icon.
+    - If a section has local edits, those edits can be reverted by clicking the refresh icon that replaces the (*) icon when holding shift.
       - If a region or specific notes are highlighted, you can choose to revert just those notes in the dialog box.
 
 These features were implemented with 4+ panel stamina charting in mind. Several of the features (such as tracking / visualizing candles, mono, etc.) are somewhat optimized for this purpose, but can be used in other forms of 4+ panel charting too.

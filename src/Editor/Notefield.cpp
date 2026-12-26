@@ -1788,14 +1788,22 @@ struct NotefieldImpl : public Notefield {
         double start = gSimfile->get()->previewStart;
         double end = start + gSimfile->get()->previewLength;
         if (end > start) {
-            int yt = std::max(0, gView->timeToY(start));
-            int yb = std::min(gView->getHeight(), gView->timeToY(end));
-            Draw::fill({myX, yt, myW, yb - yt},
-                       RGBAtoColor32(255, 255, 255, 64));
-            if (gView->getScaleLevel() > 2) {
-                TextStyle textStyle;
-                Text::arrange(Text::TL, textStyle, "SONG PREVIEW");
-                Text::draw(vec2i{myX + 2, yt + 2});
+            bool reverse = gView->hasReverseScroll();
+            int yStart = gView->timeToY(start);
+            int yEnd = gView->timeToY(end);
+    
+            int yt = std::max(0, reverse ? yEnd : yStart);
+            int yb = std::min(gView->getHeight(), reverse ? yStart : yEnd);
+    
+            // Check if the preview has already scrolled past the view.
+            if (yb > yt) {
+                Draw::fill({myX, yt, myW, yb - yt},
+                           RGBAtoColor32(255, 255, 255, 64));
+                if (gView->getScaleLevel() > 2) {
+                    TextStyle textStyle;
+                    Text::arrange(Text::TL, textStyle, "SONG PREVIEW");
+                    Text::draw(vec2i{myX + 2,yt + 2});
+                }
             }
         }
     }

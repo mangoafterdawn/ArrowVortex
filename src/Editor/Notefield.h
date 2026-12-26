@@ -2,7 +2,16 @@
 
 #include <Editor/Common.h>
 
+
 namespace Vortex {
+
+struct BatchSprite;
+struct QuadBatchT;
+struct QuadBatchTC;
+
+void DrawHoldBody(QuadBatchT* batch, BatchSprite& body, int x, int y1, int y2);
+void DrawHoldBody(QuadBatchTC* batch, BatchSprite& body, int x, int y1, int y2,
+                  uint8_t alpha = 255);
 
 struct Notefield {
     static void create(XmrNode& settings);
@@ -26,6 +35,9 @@ struct Notefield {
     virtual void toggleShowBeatLinesColor() = 0;
     virtual void toggleShowBeatLinesHover() = 0;
     virtual void toggleShowNotes() = 0;
+    virtual void toggleShowCandleLabels() = 0;
+    virtual void toggleShowCandleNotes() = 0;
+    virtual void toggleShowFacing() = 0;
     virtual void toggleShowSongPreview() = 0;
     virtual void setVisualSyncBeatline(bool value) = 0;
 
@@ -36,9 +48,15 @@ struct Notefield {
     virtual bool hasShowBeatLinesHover() = 0;
     virtual bool hasVisualSyncBeatline() = 0;
     virtual bool hasShowNotes() = 0;
+    virtual bool hasShowCandleLabels() = 0;
+    virtual bool hasShowCandleNotes() = 0;
+    virtual bool hasShowFacing() = 0;
     virtual bool hasShowSongPreview() = 0;
 
     virtual bool needVisualSyncBeatlines() = 0;
+
+    virtual int getCandleLabelRowAt(int x, int y) = 0;
+
 };
 
 extern Notefield* gNotefield;

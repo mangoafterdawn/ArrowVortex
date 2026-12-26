@@ -602,6 +602,18 @@ bool Action::perform(Type action) {
             gNotefield->toggleShowNotes();
             break;
         }
+        case TOGGLE_SHOW_CANDLE_LABELS: {
+            gNotefield->toggleShowCandleLabels();
+            break;
+        }
+        case TOGGLE_SHOW_CANDLE_NOTES: {
+            gNotefield->toggleShowCandleNotes();
+            break;
+        }
+        case TOGGLE_SHOW_FACING: {
+            gNotefield->toggleShowFacing();
+            break;
+        }
         case TOGGLE_SHOW_TEMPO_BOXES: {
             gTempoBoxes->toggleShowBoxes();
             break;

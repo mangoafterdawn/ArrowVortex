@@ -409,6 +409,9 @@ struct MenuBarImpl : public Menubar {
         add(myViewMenu, TOGGLE_SHOW_TEMPO_BOXES, "Show tempo boxes");
         add(myViewMenu, TOGGLE_SHOW_TEMPO_HELP, "Show tempo help");
         add(myViewMenu, TOGGLE_SHOW_NOTES, "Show notes");
+        add(myViewMenu, TOGGLE_SHOW_CANDLE_LABELS, "Show candle labels");
+        add(myViewMenu, TOGGLE_SHOW_CANDLE_NOTES, "Show candle notes");
+        add(myViewMenu, TOGGLE_SHOW_FACING, "Show facing indicator");
         add(myViewMenu, TOGGLE_CHART_PREVIEW, "Use SM-style preview");
         sep(myViewMenu);
         add(myViewMenu, TOGGLE_REVERSE_SCROLL, "Reverse scroll");
@@ -498,6 +501,18 @@ struct MenuBarImpl : public Menubar {
         myUpdateFunctions[SHOW_NOTES] = [] {
             MENU->myViewMenu->setChecked(TOGGLE_SHOW_NOTES,
                                          gNotefield->hasShowNotes());
+        };
+        myUpdateFunctions[SHOW_CANDLE_LABELS] = [] {
+            MENU->myViewMenu->setChecked(TOGGLE_SHOW_CANDLE_LABELS,
+                                         gNotefield->hasShowCandleLabels());
+        };
+        myUpdateFunctions[SHOW_CANDLE_NOTES] = [] {
+            MENU->myViewMenu->setChecked(TOGGLE_SHOW_CANDLE_NOTES,
+                                         gNotefield->hasShowCandleNotes());
+        };
+        myUpdateFunctions[SHOW_FACING] = [] {
+            MENU->myViewMenu->setChecked(TOGGLE_SHOW_FACING,
+                                         gNotefield->hasShowFacing());
         };
         myUpdateFunctions[SHOW_TEMPO_BOXES] = [] {
             MENU->myViewMenu->setChecked(TOGGLE_SHOW_TEMPO_BOXES,
@@ -631,7 +646,7 @@ struct MenuBarImpl : public Menubar {
             if (!activeType) {
                 hSkins->setChecked((SET_NOTESKIN_BEGIN), true);
             }
-            MENU->myViewMenu->replaceSubmenu(12, hSkins, "Noteskins",
+            MENU->myViewMenu->replaceSubmenu(15, hSkins, "Noteskins",
                                              (numValid == 0));
         };
         myUpdateFunctions[STATUSBAR_CHART] = [] {

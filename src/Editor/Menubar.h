@@ -19,6 +19,9 @@ struct Menubar : public InputHandler {
 
         SHOW_WAVEFORM,
         SHOW_NOTES,
+        SHOW_CANDLE_LABELS,
+        SHOW_CANDLE_NOTES,
+        SHOW_FACING,
         SHOW_TEMPO_BOXES,
         SHOW_TEMPO_HELP,
 

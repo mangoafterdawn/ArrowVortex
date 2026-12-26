@@ -128,8 +128,17 @@ struct NotefieldImpl : public Notefield {
     bool myVisualSyncBeatlines;
     bool myShowNotes;
     bool myShowSongPreview;
+    bool myShowCandleLabels;
+    bool myShowCandleNotes;
+    bool myShowFacing;
 
-    // ================================================================================================
+    struct CandleHitRect {
+        int row;
+        recti rect;
+    };
+    std::vector<CandleHitRect> myCandleHitRects;
+
+    // ============================================================================================
     // NotefieldImpl :: constructor and destructor.
 
     ~NotefieldImpl() = default;
@@ -146,6 +155,9 @@ struct NotefieldImpl : public Notefield {
         myVisualSyncBeatlines = false;
         myShowNotes = true;
         myShowSongPreview = false;
+        myShowCandleLabels = true;
+        myShowCandleNotes = false;
+        myShowFacing = true;
 
         mySelectionTex = Texture("assets/selection box.png", true);
         mySnapIconsTex = Texture("assets/icons snap.png", false);
@@ -155,7 +167,7 @@ struct NotefieldImpl : public Notefield {
         BatchSprite::init(myNoteLabels, 2, 2, 1, 32, 32);
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // NotefieldImpl :: load / save settings.
 
     void loadSettings(XmrNode& settings) {
@@ -167,6 +179,9 @@ struct NotefieldImpl : public Notefield {
             notefield->get("showBeatLinesColor", &myShowBeatLinesColor);
             notefield->get("showBeatLinesHover", &myShowBeatLinesHover);
             notefield->get("showNotes", &myShowNotes);
+            notefield->get("showCandleLabels", &myShowCandleLabels);
+            notefield->get("showCandleNotes", &myShowCandleNotes);
+            notefield->get("showFacing", &myShowFacing);
         }
     }
 
@@ -180,9 +195,12 @@ struct NotefieldImpl : public Notefield {
         notefield->addAttrib("showBeatLinesColor", myShowBeatLinesColor);
         notefield->addAttrib("showBeatLinesHover", myShowBeatLinesHover);
         notefield->addAttrib("showNotes", myShowNotes);
+        notefield->addAttrib("showCandleLabels", myShowCandleLabels);
+        notefield->addAttrib("showCandleNotes", myShowCandleNotes);
+        notefield->addAttrib("showFacing", myShowFacing);
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // NotefieldImpl :: member functions.
 
     void onChanges(int changes) override {
@@ -224,6 +242,12 @@ struct NotefieldImpl : public Notefield {
         }
         if (changes & (VCM_ZOOM_CHANGED | VCM_MUSIC_IS_LOADED)) {
             gWaveform->clearBlocks();
+        }
+        if (changes & (VCM_CHART_CHANGED | VCM_NOTES_CHANGED |
+                       VCM_TEMPO_CHANGED | VCM_FILE_CHANGED)) {
+            if (gChart && (myShowCandleLabels || myShowCandleNotes || myShowFacing)) {
+                gChart->updateCandles();
+            }
         }
     }
 
@@ -638,17 +662,11 @@ struct NotefieldImpl : public Notefield {
         auto batch = Renderer::batchT();
         DrawPosHelper drawPos;
         for (auto& note : *gNotes) {
-            // Determine the y-position of the note.
-            int y = drawPos.get(note.row, note.time), by;
-            if (note.row == note.endrow) {
-                by = y;
-            } else {
-                by = drawPos.get(note.endrow, note.endtime);
-            }
+            int y = drawPos.get(note.row, note.time);
+            int by = (note.row == note.endrow)
+                         ? y
+                         : drawPos.get(note.endrow, note.endtime);
 
-            // Simulate chart preview. We want to not show arrows that go past
-            // the targets (mines go past the targets in Stepmania, so we keep
-            // those.)
             if (isPreview && note.type != NOTE_MINE &&
                 note.endrow < currentRow) {
                 continue;
@@ -737,7 +755,9 @@ struct NotefieldImpl : public Notefield {
             // Note sprite.
             switch (note.type) {
                 case NOTE_STEP_OR_HOLD:
-                case NOTE_ROLL: {
+                case NOTE_ROLL:
+                case NOTE_LIFT:
+                case NOTE_FAKE: {
                     int index =
                         (note.player * numCols + note.col) * NUM_ROW_TYPES +
                         rowtype;
@@ -747,15 +767,6 @@ struct NotefieldImpl : public Notefield {
                 case NOTE_MINE: {
                     int index = note.player * numCols + note.col;
                     noteskin->mine[index].draw(&batch, x, y);
-                    break;
-                }
-                case NOTE_LIFT:
-                case NOTE_FAKE: {
-                    int index =
-                        (note.player * numCols + note.col) * NUM_ROW_TYPES +
-                        rowtype;
-                    noteskin->note[index].draw(&batch, x, y);
-                    hasLabels = true;
                     break;
                 }
             }
@@ -788,6 +799,220 @@ struct NotefieldImpl : public Notefield {
         }
         batch.flush();
     }
+    // ============================================================================================
+    // NotefieldImpl :: candles.
+
+    void drawStickyArrow(const recti& box, int foot) {
+        const uint32_t color = (foot == 1)
+                                   ? RGBAtoColor32(130, 190, 255, 255)
+                                   : RGBAtoColor32(255, 190, 110, 255);
+        const uint32_t shadow = RGBAtoColor32(0, 0, 0, 255);
+
+        auto& icons = GuiDraw::getIcons();
+        const int arrowSz = gSystem->applyScaleFactor(8);
+        const int iconX = box.x + box.w + gSystem->applyScaleFactor(4);
+        const int iconY = box.y + (box.h - arrowSz) / 2;
+        const int o = std::max(1, gSystem->applyScaleFactor(1));
+
+        Draw::sprite(icons.chevronUp, {iconX, iconY - o, arrowSz, arrowSz},
+                     shadow);
+        Draw::sprite(icons.chevronUp, {iconX, iconY + o, arrowSz, arrowSz},
+                     shadow);
+        Draw::sprite(icons.chevronUp, {iconX, iconY, arrowSz, arrowSz}, color);
+    }
+
+    void drawCandleLabel(const recti& box, int foot, bool hover) {
+        const uint32_t fill = (foot == 1) ? RGBAtoColor32(70, 130, 210, 230)
+                                          : RGBAtoColor32(220, 130, 50, 230);
+        const uint32_t border = (foot == 1) ? RGBAtoColor32(130, 190, 255, 255)
+                                            : RGBAtoColor32(255, 190, 110, 255);
+
+        Draw::fill(box, fill);
+        if (hover) {
+            Draw::fill(box, RGBAtoColor32(255, 255, 255, 60));
+        }
+
+        const int bt = gSystem->applyScaleFactor(1);
+        Draw::fill({box.x, box.y, box.w, bt}, border);
+        Draw::fill({box.x, box.y + box.h - bt, box.w, bt}, border);
+        Draw::fill({box.x, box.y, bt, box.h}, border);
+        Draw::fill({box.x + box.w - bt, box.y, bt, box.h}, border);
+
+        TextStyle textStyle;
+        textStyle.fontSize = 11;
+        textStyle.textColor = Colors::white;
+        textStyle.shadowColor = RGBAtoColor32(0, 0, 0, 180);
+        Text::arrange(Text::MC, textStyle, "C");
+        Text::draw(vec2i{(box.x + box.w / 2) - 1, (box.y + box.h / 2) - 1});
+    }
+
+    void drawCandles() {
+        myCandleHitRects.clear();
+
+        const auto& candles = gChart->getCandles();
+        if (candles.empty()) return;
+
+        const auto coords = gView->getReceptorCoords();
+        const recti viewRect = gView->getRect();
+        const int viewTop = viewRect.y;
+        const int viewH = gView->getHeight();
+        const int viewBottom = viewTop + viewH;
+
+        const int boxW = gSystem->applyScaleFactor(20);
+        const int boxH = gSystem->applyScaleFactor(20);
+
+        const int boxX = coords.xr + gSystem->applyScaleFactor(8);
+        const int stickyY = viewTop + boxH / 2;
+
+        auto candleY = [&](const ChartMan::CandleInfo& c) {
+            return gView->isTimeBased() ? gView->timeToY(c.time)
+                                        : gView->rowToY(c.row);
+        };
+
+        const int noteSize = gSystem->applyScaleFactor(gView->applyZoom(52));
+        const int borderT = gSystem->applyScaleFactor(2);
+
+        vec2i mpos = gSystem->getMousePos();
+
+        int stickyIdx = -1;
+        if (myShowCandleLabels) {
+            int stickyBestY = -1000000000;
+            for (int i = 0; i < static_cast<int>(candles.size()); ++i) {
+                int y = candleY(candles[i]);
+                if (y <= stickyY && y > stickyBestY) {
+                    stickyBestY = y;
+                    stickyIdx = i;
+                }
+            }
+
+            if (stickyIdx != -1) {
+                const auto& c = candles[stickyIdx];
+                recti box = {boxX, stickyY - boxH / 2, boxW, boxH};
+                bool hover = (mpos.x >= box.x && mpos.x < box.x + box.w &&
+                              mpos.y >= box.y && mpos.y < box.y + box.h);
+                drawCandleLabel(box, c.foot, hover);
+                drawStickyArrow(box, c.foot);
+                myCandleHitRects.push_back({c.row, box});
+            }
+        }
+
+        for (int i = 0; i < static_cast<int>(candles.size()); ++i) {
+            if (i == stickyIdx) continue;
+
+            const auto& c = candles[i];
+            int y = candleY(c);
+
+            if (y < viewTop - noteSize || y > viewBottom + noteSize) continue;
+
+            const uint32_t color = (c.foot == 1)
+                                       ? RGBAtoColor32(80, 160, 255, 180)
+                                       : RGBAtoColor32(255, 150, 50, 180);
+
+            if (myShowCandleNotes && y >= viewTop && y <= viewBottom &&
+                c.col >= 0 && c.col < SIM_MAX_COLUMNS) {
+                int x = myColX[c.col];
+                recti hl = {x - noteSize / 2, y - noteSize / 2, noteSize,
+                            noteSize};
+                Draw::fill({hl.x, hl.y, hl.w, borderT}, color);
+                Draw::fill({hl.x, hl.y + hl.h - borderT, hl.w, borderT}, color);
+                Draw::fill({hl.x, hl.y, borderT, hl.h}, color);
+                Draw::fill({hl.x + hl.w - borderT, hl.y, borderT, hl.h}, color);
+            }
+
+            if (myShowCandleLabels && y > stickyY && y >= viewTop &&
+                y <= viewBottom) {
+                recti box = {boxX, y - boxH / 2, boxW, boxH};
+                bool hover = (mpos.x >= box.x && mpos.x < box.x + box.w &&
+                              mpos.y >= box.y && mpos.y < box.y + box.h);
+                drawCandleLabel(box, c.foot, hover);
+                myCandleHitRects.push_back({c.row, box});
+            }
+        }
+    }
+
+    void drawFacingIndicator() {
+        const auto& facing = gChart->getFacing();
+        if (facing.empty()) return;
+
+        ChartMan::FacingDir dir = ChartMan::FACING_NONE;
+        if (gView->isTimeBased()) {
+            double t = gView->getCursorTime() + 1e-6;
+            auto it = std::upper_bound(
+                facing.begin(), facing.end(), t,
+                [](double val, const ChartMan::FacingInfo& f) {
+                    return val < f.time;
+                });
+            if (it != facing.begin()) dir = std::prev(it)->dir;
+        } else {
+            int r = gView->getCursorRow();
+            auto it = std::upper_bound(
+                facing.begin(), facing.end(), r,
+                [](int val, const ChartMan::FacingInfo& f) {
+                    return val < f.row;
+                });
+            if (it != facing.begin()) dir = std::prev(it)->dir;
+        }
+
+        const auto coords = gView->getReceptorCoords();
+        const int boxW = gSystem->applyScaleFactor(24);
+        const int boxH = gSystem->applyScaleFactor(18);
+        const int boxX = coords.xl - gView->applyZoom(42) - boxW;
+        const int boxY = myY - boxH / 2;
+
+        uint32_t fill = Color32(32, 180);
+        uint32_t border = Color32(110, 200);
+        if (dir == ChartMan::FACING_LEFT) {
+            fill = RGBAtoColor32(70, 130, 210, 215);
+            border = RGBAtoColor32(130, 190, 255, 255);
+        } else if (dir == ChartMan::FACING_RIGHT) {
+            fill = RGBAtoColor32(220, 130, 50, 215);
+            border = RGBAtoColor32(255, 190, 110, 255);
+        }
+
+        recti box = {boxX, boxY, boxW, boxH};
+        Draw::fill(box, fill);
+        Draw::outline(box, border);
+
+        auto& icons = GuiDraw::getIcons();
+        const int chevSz = gSystem->applyScaleFactor(8);
+        const int cy = box.y + (box.h - chevSz) / 2;
+
+        TextStyle ts;
+        ts.fontSize = 11;
+        ts.textColor = Colors::white;
+        ts.shadowColor = RGBAtoColor32(0, 0, 0, 180);
+
+        if (dir == ChartMan::FACING_LEFT) {
+            Draw::sprite(icons.chevron,
+                         {box.x + gSystem->applyScaleFactor(3), cy, chevSz,
+                          chevSz},
+                         Colors::white, Draw::FLIP_H);
+            Text::arrange(Text::MC, ts, "L");
+            Text::draw(vec2i{box.x + box.w - gSystem->applyScaleFactor(7),
+                             box.y + box.h / 2});
+        } else if (dir == ChartMan::FACING_RIGHT) {
+            Text::arrange(Text::MC, ts, "R");
+            Text::draw(vec2i{box.x + gSystem->applyScaleFactor(7),
+                             box.y + box.h / 2});
+            Draw::sprite(icons.chevron,
+                         {box.x + box.w - chevSz - gSystem->applyScaleFactor(3),
+                          cy, chevSz, chevSz},
+                         Colors::white);
+        } else {
+            Text::arrange(Text::MC, ts, "-");
+            Text::draw(vec2i{box.x + box.w / 2, box.y + box.h / 2});
+        }
+    }
+
+    int getCandleLabelRowAt(int x, int y) override {
+        for (const auto& h : myCandleHitRects) {
+            if (x >= h.rect.x && x < h.rect.x + h.rect.w && y >= h.rect.y &&
+                y < h.rect.y + h.rect.h) {
+                return h.row;
+            }
+        }
+        return -1;
+    }
 
     void drawGhostNote(const Note& n) override {
         if (n.col < 0 || static_cast<int>(n.col) >= gStyle->getNumCols())
@@ -815,7 +1040,7 @@ struct NotefieldImpl : public Notefield {
             int bodyY = noteskin->holdY[index] * signedScale / 256;
             int tailH = tail.height * signedScale / 512;
 
-            body.draw(&batch, myColX[n.col], y + bodyY, byi + bodyY);
+            DrawHoldBody(&batch, body, myColX[n.col], y + bodyY, byi + bodyY);
             tail.draw(&batch, myColX[n.col], byi - tailH, byi + tailH);
         }
 
@@ -843,7 +1068,7 @@ struct NotefieldImpl : public Notefield {
         }
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // NotefieldImpl :: toggle/check functions.
 
     void toggleShowWaveform() override {
@@ -880,24 +1105,43 @@ struct NotefieldImpl : public Notefield {
         gMenubar->update(Menubar::SHOW_NOTES);
     }
 
+    void toggleShowCandleLabels() override {
+        myShowCandleLabels = !myShowCandleLabels;
+        if (myShowCandleLabels && gChart && gChart->isOpen()) {
+            gChart->updateCandles();
+        }
+        gMenubar->update(Menubar::SHOW_CANDLE_LABELS);
+    }
+
+    void toggleShowCandleNotes() override {
+        myShowCandleNotes = !myShowCandleNotes;
+        if (myShowCandleNotes && gChart && gChart->isOpen()) {
+            gChart->updateCandles();
+        }
+        gMenubar->update(Menubar::SHOW_CANDLE_NOTES);
+    }
+    void toggleShowFacing() override {
+        myShowFacing = !myShowFacing;
+        if (myShowFacing && gChart && gChart->isOpen()) {
+            gChart->updateCandles();
+        }
+        gMenubar->update(Menubar::SHOW_FACING);
+    }
+
     void toggleShowSongPreview() override {
         myShowSongPreview = !myShowSongPreview;
     }
 
     bool hasShowWaveform() override { return myShowWaveform; }
-
     bool hasShowBeatLines() override { return myShowBeatLines; }
-
     bool hasShowBeatLinesSnap() override { return myShowBeatLinesSnap; }
-
     bool hasShowBeatLinesColor() override { return myShowBeatLinesColor; }
-
     bool hasShowBeatLinesHover() override { return myShowBeatLinesHover; }
-
     bool hasVisualSyncBeatline() override { return myVisualSyncBeatlines; }
-
     bool hasShowNotes() override { return myShowNotes; }
-
+    bool hasShowCandleLabels() override { return myShowCandleLabels; }
+    bool hasShowCandleNotes() override { return myShowCandleNotes; }
+    bool hasShowFacing() override { return myShowFacing; }
     bool hasShowSongPreview() override { return myShowSongPreview; }
 
     bool needVisualSyncBeatlines() override {

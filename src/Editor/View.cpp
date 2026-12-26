@@ -129,6 +129,15 @@ struct ViewImpl : public View, public InputHandler {
     }
 
     void onMousePress(MousePress& evt) override {
+        if (evt.button == Mouse::LMB && gNotefield) {
+            int candleRow = gNotefield->getCandleLabelRowAt(evt.x, evt.y);
+            if (candleRow != -1) {
+                setCursorRow(candleRow);
+                evt.handled = true;
+                return;
+            }
+        }
+
         // Dragging the preview receptors.
         if (evt.button == Mouse::LMB &&
             isMouseOverReceptorsPreview(evt.x, evt.y) && !evt.handled) {

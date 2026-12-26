@@ -2,6 +2,7 @@
 
 #include <Dialogs/Dialog.h>
 
+#include <cstdint>
 #include <vector>
 
 namespace Vortex {
@@ -12,6 +13,7 @@ class DialogChartProperties : public EditorDialog {
     DialogChartProperties();
 
     void onChanges(int changes) override;
+    void onTick() override;
 
    private:
     void myCreateChartProperties();
@@ -27,6 +29,10 @@ class DialogChartProperties : public EditorDialog {
     void myCopyNoteInfo();
     void mySelectNotes(int type);
 
+    void myCreateCandleInfo();
+    void myCreateFacingInfo();
+    void myCopyFacingInfo();
+
     void myCreateGraph();
     void myUpdateGraph();
 
@@ -37,21 +43,38 @@ class DialogChartProperties : public EditorDialog {
     class GraphWidget;
     GraphWidget* myGraph;
 
+    class FacingBarWidget;
+    FacingBarWidget* myFacingBar;
+
     class BreakdownWidget;
     BreakdownWidget* myBreakdown;
 
     WgButton* myNoteInfo[6];
+    WgButton* myCandleInfo[2];
     WgLabel* myNoteDensity;
     WgLabel* myPeakDensity;
     WgLabel* myStreamMeasureCount;
     WgLabel* my16thMeasureCount;
+    WgLabel* myCandleDensity;
+    WgLabel* myCandleTotal;
+    WgLabel* myFacingLeftLabel;
+    WgLabel* myFacingRightLabel;
+    WgLabel* myMonoTotalLabel;
+    WgLabel* myMonoSplitLabel;
+    WgCheckbox* mySplitCandleCheck;
     WgDroplist* myStyleList;
     std::string myStepArtist;
     std::string myChartName;
     std::string myChartDescription;
     bool myCompressedBreakdown = false;
+    bool myShowCandleGraph = true;
+    bool mySplitCandleGraph = false;
 
     int myRating = 1, myDifficulty = 0, myStyle = 0;
+
+    std::vector<WgCollapsibleHeader*> mySectionHeaders;
+    uint64_t myLastCandlesVersion = 0;
+
    protected:
     void loadSettings(const XmrNode& options) override;
     void saveSettings(XmrNode& options) const override;
@@ -72,23 +95,61 @@ class DialogChartProperties::BreakdownWidget : public GuiWidget {
     void onDraw() override;
 
    private:
-    DialogChartProperties* myDialog;
     std::vector<WgButton*> myButtons;
+};
+
+class DialogChartProperties::FacingBarWidget : public GuiWidget {
+   public:
+    explicit FacingBarWidget(GuiContext* gui);
+    void setCounts(int left, int neutral, int right);
+    void onDraw() override;
+
+   private:
+    int myLeft = 0;
+    int myNeutral = 0;
+    int myRight = 0;
 };
 
 class DialogChartProperties::GraphWidget : public GuiWidget {
    public:
     ~GraphWidget() override;
     explicit GraphWidget(GuiContext* gui);
+
+    void setShowCandles(bool show);
+    void setSplitCandlesLR(bool split);
     void updateGraph();
     void onDraw() override;
     double peakNps();
 
    private:
-    DialogChartProperties* myDialog;
+    struct PolyMesh {
+        std::vector<int> fillPos;
+        std::vector<uint32_t> fillIndices;
+        std::vector<int> edgePos;
+        std::vector<uint32_t> edgeIndices;
+
+        void clear() {
+            fillPos.clear();
+            fillIndices.clear();
+            edgePos.clear();
+            edgeIndices.clear();
+        }
+    };
+
+    void buildCandlePolygon(const std::vector<double>& densities, double peak,
+                            int scaleWidth, PolyMesh& out);
+    void drawPolyMesh(const PolyMesh& mesh, uint32_t fillCol,
+                      uint32_t edgeCol) const;
+
+    bool myShowCandles = true;
+    bool mySplitLR = false;
     std::vector<int> data;
     std::vector<Vortex::recti> fill_commands;
+    PolyMesh myCandleMeshCombined;
+    PolyMesh myCandleMeshLeft;
+    PolyMesh myCandleMeshRight;
     double peak = 0.0;
+    double candlePeak = 0.0;
     int scale = 1;
     int endMeasure = 0;
     double endTime = 0.0;

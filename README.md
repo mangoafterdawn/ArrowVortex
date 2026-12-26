@@ -13,6 +13,7 @@ This fork contains a couple changes and additions to the editor for quality of l
     - TODO: fix candle label stickiness being wrong when Reverse Scroll is enabled. (Sticks to the top of the screen still)
   - Candle labels can be clicked on and jump the user to the row they are on.
   - Track and display the current direction a player would be facing during a prospective pattern (Also tracks & displays the "monodirectional" percentage).
+  - Adds candle density tracking to the NPS graph (as well as a "Seperate L/R" option to see each individually).
 - "Sections" dialog; A more advanced copy-pasting and song sectioning system.
   - Implements a new Sections dialog menu which allows the user to define, copy, paste, and manage repeating musical sections ***automatically***:
     - Highlighting a region and clicking "Create Base" defines the selected region as the main/base member of a section group.

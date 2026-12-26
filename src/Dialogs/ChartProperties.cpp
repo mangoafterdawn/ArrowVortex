@@ -3,6 +3,7 @@
 #include <Core/Draw.h>
 #include <Core/StringUtils.h>
 #include <Core/Utils.h>
+#include <Core/Xmr.h>
 
 #include <Editor/Common.h>
 #include <Editor/Editor.h>
@@ -39,18 +40,36 @@ enum NoteItemType {
 static const char* noteItemLabels[] = {"steps", "jumps", "mines",
                                        "holds", "rolls", "warps"};
 
-DialogChartProperties::~DialogChartProperties() = default;
+DialogChartProperties::~DialogChartProperties() {
+    storeSettings();
+}
 
 DialogChartProperties::DialogChartProperties() {
     setTitle("CHART PROPERTIES");
 
     myCreateChartProperties();
     myCreateNoteInfo();
+    myCreateCandleInfo();
+    myCreateFacingInfo();
     myCreateGraph();
     myCreateBreakdown();
 
     onChanges(VCM_ALL_CHANGES);
 }
+
+void DialogChartProperties::saveSettings(XmrNode& options) const {
+    for (size_t i = 0; i < mySectionHeaders.size(); ++i) {
+        std::string key = "section" + std::to_string(i);
+        options.addAttrib(key.c_str(), mySectionHeaders[i]->isCollapsed());
+    }
+}
+
+void DialogChartProperties::loadSettings(const XmrNode& options) {
+    for (size_t i = 0; i < mySectionHeaders.size(); ++i) {
+        std::string key = "section" + std::to_string(i);
+        mySectionHeaders[i]->setCollapsed(options.get(key.c_str(), false));
+    }
+    }
 
 void DialogChartProperties::onChanges(int changes) {
     if (changes & (VCM_CHART_PROPERTIES_CHANGED | VCM_CHART_CHANGED)) {
@@ -61,6 +80,8 @@ void DialogChartProperties::onChanges(int changes) {
 
             myRating = gChart->getMeter();
             myStepArtist = gChart->getStepArtist();
+            myChartName = gChart->getChartName();
+            myChartDescription = gChart->getChartDescription();
             myDifficulty = gChart->getDifficulty();
             myStyleList->addItem(gStyle->get()->name.c_str());
 
@@ -69,6 +90,8 @@ void DialogChartProperties::onChanges(int changes) {
 
             myRating = 0;
             myStepArtist.clear();
+            myChartName.clear();
+            myChartDescription.clear();
             myDifficulty = -1;
             myStyleList->clearItems();
         }
@@ -91,6 +114,8 @@ void DialogChartProperties::onChanges(int changes) {
 // Chart properties.
 
 void DialogChartProperties::myCreateChartProperties() {
+    AddCollapsibleSection(
+        myLayout, mySectionHeaders, "Chart information", 340, [&] {
     myLayout.row().col(76).col(260);
 
     myStyleList = myLayout.add<WgDroplist>("Chart type");
@@ -119,16 +144,39 @@ void DialogChartProperties::myCreateChartProperties() {
     calc->onPress.bind(this, &DialogChartProperties::myCalcRating);
     calc->setTooltip("Estimate the chart difficulty by analyzing the notes");
 
+            // Step artist
     myLayout.row().col(76).col(260);
-
     WgLineEdit* artist = myLayout.add<WgLineEdit>("Step artist");
     artist->text.bind(&myStepArtist);
-    artist->onChange.bind(this, &DialogChartProperties::mySetStepArtist);
-    artist->setTooltip("Author of the chart");
+            artist->onChange.bind(this,  &DialogChartProperties::mySetStepArtist);
+            artist->setTooltip("Author of the chart\n(.ssc writes to #CREDIT, .sm writes to #NOTES)");
+
+            // Chart description
+            myLayout.row().col(76).col(260);
+            WgLineEdit* chartDesc = myLayout.add<WgLineEdit>("Chart Desc.");
+            chartDesc->text.bind(&myChartDescription);
+            chartDesc->onChange.bind(this, &DialogChartProperties::mySetChartDescription);
+            chartDesc->setTooltip("Chart description\n#DESCRIPTION, .ssc only");
+
+            // Chart name
+            myLayout.row().col(76).col(260);
+            WgLineEdit* chartName = myLayout.add<WgLineEdit>("Chart name");
+            chartName->text.bind(&myChartName);
+            chartName->onChange.bind(this, &DialogChartProperties::mySetChartName);
+            chartName->setTooltip("Name for the chart\n#CHARTNAME, .ssc only");
+        });
 }
 
 void DialogChartProperties::mySetStepArtist() {
     gChart->setStepArtist(myStepArtist);
+}
+
+void DialogChartProperties::mySetChartName() {
+    gChart->setChartName(myChartName);
+}
+
+void DialogChartProperties::mySetChartDescription() {
+    gChart->setChartDescription(myChartDescription);
 }
 
 void DialogChartProperties::mySetDifficulty() {
@@ -161,21 +209,10 @@ static void StringifyNoteInfo(std::string& out, const char* name, int count) {
         if (count > 1) out = out + "s";
     }
 }
-
+double DialogChartProperties::GraphWidget::peakNps() { return peak; }
 void DialogChartProperties::myCreateNoteInfo() {
-    myLayout.row().col(340);
-    myLayout.add<WgSeperator>();
-
-    myLayout.row().col(24).col(312);
-
-    WgButton* copy = myLayout.add<WgButton>();
-    copy->text.set("{g:copy}");
-    copy->setTooltip("Copy note information to clipboard");
-    copy->onPress.bind(this, &DialogChartProperties::myCopyNoteInfo);
-
-    WgLabel* info = myLayout.add<WgLabel>();
-    info->text.set("Note information");
-
+    auto* hdr = AddCollapsibleSection(
+        myLayout, mySectionHeaders, "Note information", 340, [&] {
     const char* tooltips[] = {
         "Select all steps",      "Select all jump notes",
         "Select all mines",      "Select all hold notes",
@@ -195,6 +232,15 @@ void DialogChartProperties::myCreateNoteInfo() {
     myStreamMeasureCount = myLayout.add<WgLabel>();
     myPeakDensity = myLayout.add<WgLabel>();
     my16thMeasureCount = myLayout.add<WgLabel>();
+            
+        });
+
+    WgButton* copy = new WgButton(getGui());
+    copy->text.set("{g:copy}");
+    copy->setTooltip("Copy note information to clipboard");
+    copy->onPress.bind(this, &DialogChartProperties::myCopyNoteInfo);
+    hdr->setActionButton(copy);
+}
 }
 
 void DialogChartProperties::myUpdateNoteInfo() {
@@ -376,12 +422,11 @@ void DialogChartProperties::GraphWidget::onDraw() {
 };
 
 void DialogChartProperties::myCreateGraph() {
-    myLayout.row().col(340);
-    myLayout.add<WgSeperator>();
-
+    AddCollapsibleSection(myLayout, mySectionHeaders, "NPS graph", 340, [&] {
     myLayout.row().col(340);
     myGraph = new GraphWidget(getGui());
     myLayout.add(myGraph);
+    });
 }
 
 void DialogChartProperties::myUpdateGraph() { myGraph->updateGraph(); }
@@ -550,31 +595,28 @@ void DialogChartProperties::BreakdownWidget::onDraw() {
 }
 
 void DialogChartProperties::myCreateBreakdown() {
-    myLayout.row().col(340);
-    myLayout.add<WgSeperator>();
-
-    myLayout.row().col(24).col(312);
-
-    WgButton* copy = myLayout.add<WgButton>();
-    copy->text.set("{g:copy}");
-    copy->setTooltip("Copy stream breakdown to clipboard");
-    copy->onPress.bind(this, &DialogChartProperties::myCopyBreakdown);
-
-    WgLabel* info = myLayout.add<WgLabel>();
-    info->text.set("Stream breakdown");
-
+    auto* hdr = AddCollapsibleSection(
+        myLayout, mySectionHeaders, "Stream breakdown", 340, [&] {
     myLayout.row().col(312);
     WgCheckbox* small_breakdowns = myLayout.add<WgCheckbox>();
     small_breakdowns->text.set("Compressed breakdown");
     small_breakdowns->setTooltip(
-        "Compressed breakdowns are more parseable but have less detail.");
+                "Compressed breakdowns are more parseable but have less "
+                "detail.");
     small_breakdowns->value.bind(&myCompressedBreakdown);
-    small_breakdowns->onChange.bind(this,
-                                    &DialogChartProperties::myUpdateBreakdown);
+            small_breakdowns->onChange.bind(
+                this, &DialogChartProperties::myUpdateBreakdown);
 
     myLayout.row().col(340);
     myBreakdown = new BreakdownWidget(getGui());
     myLayout.add(myBreakdown);
+        });
+
+    WgButton* copy = new WgButton(getGui());
+    copy->text.set("{g:copy}");
+    copy->setTooltip("Copy stream breakdown to clipboard");
+    copy->onPress.bind(this, &DialogChartProperties::myCopyBreakdown);
+    hdr->setActionButton(copy);
 }
 
 void DialogChartProperties::myUpdateBreakdown() {

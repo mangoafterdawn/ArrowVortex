@@ -2,6 +2,7 @@
 
 #include <Core/StringUtils.h>
 #include <Core/Utils.h>
+#include <Core/Xmr.h>
 
 #include <System/System.h>
 #include <System/File.h>
@@ -88,6 +89,7 @@ struct DialogSongProperties::CdTitleWidget : public GuiWidget {
 };
 
 DialogSongProperties::~DialogSongProperties() {
+    storeSettings();
     gNotefield->toggleShowSongPreview();
 }
 
@@ -114,164 +116,173 @@ static WgLineEdit* CreateField(RowLayout& layout, const std::string& label,
 }
 
 void DialogSongProperties::myCreateWidgets() {
-    myLayout.row().col(418);
-    myBannerWidget = myLayout.add<BannerWidget>();
-    myLayout.add<WgSeperator>();
-    myCdTitleWidget = myLayout.add<CdTitleWidget>();
-    myLayout.add<WgSeperator>();
-
-    myLayout.row().col(72).col(342);
 
     GuiWidget* w;
 
-    w = CreateField(myLayout, "Title", myTitle,
-                    [](std::string& s) { gMetadata->setTitle(s); });
-    w->setTooltip("Title of the song");
+    // Banner
+    AddCollapsibleSection(myLayout, mySectionHeaders, "Banner", 418, [&] {
+        myLayout.row().col(418);
+        myBannerWidget = myLayout.add<BannerWidget>();
+    });
 
-    w = CreateField(myLayout, "Subtitle", mySubtitle,
-                    [](std::string& s) { gMetadata->setSubtitle(s); });
-    w->setTooltip("Subtitle of the song");
+    // CD Title
+    AddCollapsibleSection(myLayout, mySectionHeaders, "CD Title", 418, [&] {
+        myLayout.row().col(418);
+        myCdTitleWidget = myLayout.add<CdTitleWidget>();
+    });
 
-    w = CreateField(myLayout, "Artist", myArtist,
-                    [](std::string& s) { gMetadata->setArtist(s); });
-    w->setTooltip("Artist of the song");
+    // Song Information
+    AddCollapsibleSection(myLayout, mySectionHeaders, "Song Information", 418, [&] {
+        myLayout.row().col(72).col(342);
 
-    w = CreateField(myLayout, "Credit", myCredit,
-                    [](std::string& s) { gMetadata->setCredit(s); });
-    w->setTooltip("Author of the simfile");
+        w = CreateField(myLayout, "Title", myTitle,
+                        [](std::string& s) { gMetadata->setTitle(s); });
+        w->setTooltip("Title of the song");
+
+        w = CreateField(myLayout, "Subtitle", mySubtitle,
+                        [](std::string& s) { gMetadata->setSubtitle(s); });
+        w->setTooltip("Subtitle of the song");
+
+        w = CreateField(myLayout, "Artist", myArtist,
+                        [](std::string& s) { gMetadata->setArtist(s); });
+        w->setTooltip("Artist of the song");
+
+        w = CreateField(myLayout, "Credit", myCredit,
+                        [](std::string& s) { gMetadata->setCredit(s); });
+        w->setTooltip("Author of the simfile");
+    });
 
     // The romanised names the simfile keeps beside the originals, under a
     // heading of their own so that the two Titles are not mistaken for
     // each other.
-    myLayout.row().col(418);
-    myLayout.add<WgSeperator>();
-    myLayout.add<WgLabel>()->text.set("Transliteration");
+    AddCollapsibleSection(myLayout, mySectionHeaders, "Transliteration", 418, [&] {
+        myLayout.row().col(72).col(342);
 
-    myLayout.row().col(72).col(342);
+        w = CreateField(myLayout, "Title", myTitleTranslit,
+                        [](std::string& s) { gMetadata->setTitleTranslit(s); });
+        w->setTooltip("Romanised title, written to #TITLETRANSLIT");
 
-    w = CreateField(myLayout, "Title", myTitleTranslit,
-                    [](std::string& s) { gMetadata->setTitleTranslit(s); });
-    w->setTooltip("Romanised title, written to #TITLETRANSLIT");
+        w = CreateField(myLayout, "Subtitle", mySubtitleTranslit,
+                        [](std::string& s) { gMetadata->setSubtitleTranslit(s); });
+        w->setTooltip("Romanised subtitle, written to #SUBTITLETRANSLIT");
 
-    w = CreateField(myLayout, "Subtitle", mySubtitleTranslit,
-                    [](std::string& s) { gMetadata->setSubtitleTranslit(s); });
-    w->setTooltip("Romanised subtitle, written to #SUBTITLETRANSLIT");
+        w = CreateField(myLayout, "Artist", myArtistTranslit,
+                        [](std::string& s) { gMetadata->setArtistTranslit(s); });
+        w->setTooltip("Romanised artist, written to #ARTISTTRANSLIT");
+    });
 
-    w = CreateField(myLayout, "Artist", myArtistTranslit,
-                    [](std::string& s) { gMetadata->setArtistTranslit(s); });
-    w->setTooltip("Romanised artist, written to #ARTISTTRANSLIT");
+    AddCollapsibleSection(myLayout, mySectionHeaders, "Assets", 418, [&] {
+        myLayout.row().col(72).col(290).col(24).col(24);
 
-    myLayout.row().col(418);
-    myLayout.add<WgSeperator>();
-    myLayout.row().col(72).col(290).col(24).col(24);
+        w = CreateField(myLayout, "Music", myMusic,
+                        [](std::string& s) { gMetadata->setMusicPath(s); });
+        w->setTooltip("Path of the music file");
 
-    w = CreateField(myLayout, "Music", myMusic,
-                    [](std::string& s) { gMetadata->setMusicPath(s); });
-    w->setTooltip("Path of the music file");
+        auto findMusic = myLayout.add<WgButton>();
+        findMusic->onPress.bind(this, &DialogSongProperties::onFindMusic, false);
+        findMusic->text.set("{g:search}");
+        findMusic->setTooltip("Search the stepfile directory for audio files");
 
-    auto findMusic = myLayout.add<WgButton>();
-    findMusic->onPress.bind(this, &DialogSongProperties::onFindMusic, false);
-    findMusic->text.set("{g:search}");
-    findMusic->setTooltip("Search the stepfile directory for audio files");
+        findMusic = myLayout.add<WgButton>();
+        findMusic->onPress.bind(this, &DialogSongProperties::onFindMusic, true);
+        findMusic->text.set("{g:folder}");
+        findMusic->setTooltip("Select a audio file directly");
 
-    findMusic = myLayout.add<WgButton>();
-    findMusic->onPress.bind(this, &DialogSongProperties::onFindMusic, true);
-    findMusic->text.set("{g:folder}");
-    findMusic->setTooltip("Select a audio file directly");
+        w = CreateField(myLayout, "BG", myBackground,
+                        [](std::string& s) { gMetadata->setBackgroundPath(s); });
+        w->setTooltip(
+            "Path of the background image\nRecommended size: 640x480 (DDR/ITG) or "
+            "larger");
 
-    w = CreateField(myLayout, "BG", myBackground,
-                    [](std::string& s) { gMetadata->setBackgroundPath(s); });
-    w->setTooltip(
-        "Path of the background image\nRecommended size: 640x480 (DDR/ITG) or "
-        "larger");
+        auto findBG = myLayout.add<WgButton>();
+        findBG->onPress.bind(this, &DialogSongProperties::onFindBG, false);
+        findBG->text.set("{g:search}");
+        findBG->setTooltip("Search the stepfile directory for background images");
 
-    auto findBG = myLayout.add<WgButton>();
-    findBG->onPress.bind(this, &DialogSongProperties::onFindBG, false);
-    findBG->text.set("{g:search}");
-    findBG->setTooltip("Search the stepfile directory for background images");
+        findBG = myLayout.add<WgButton>();
+        findBG->onPress.bind(this, &DialogSongProperties::onFindBG, true);
+        findBG->text.set("{g:folder}");
+        findBG->setTooltip("Select a background image directly");
 
-    findBG = myLayout.add<WgButton>();
-    findBG->onPress.bind(this, &DialogSongProperties::onFindBG, true);
-    findBG->text.set("{g:folder}");
-    findBG->setTooltip("Select a background image directly");
+        w = CreateField(myLayout, "Banner", myBanner,
+                        [](std::string& s) { gMetadata->setBannerPath(s); });
+        w->setTooltip(
+            "Path of the banner image\nRecommended size: 256x80 / 512x160 (DDR), "
+            "418x164 (ITG)");
 
-    w = CreateField(myLayout, "Banner", myBanner,
-                    [](std::string& s) { gMetadata->setBannerPath(s); });
-    w->setTooltip(
-        "Path of the banner image\nRecommended size: 256x80 / 512x160 (DDR), "
-        "418x164 (ITG)");
+        auto findBanner = myLayout.add<WgButton>();
+        findBanner->onPress.bind(this, &DialogSongProperties::onFindBanner, false);
+        findBanner->text.set("{g:search}");
+        findBanner->setTooltip("Search the stepfile directory for banner images");
 
-    auto findBanner = myLayout.add<WgButton>();
-    findBanner->onPress.bind(this, &DialogSongProperties::onFindBanner, false);
-    findBanner->text.set("{g:search}");
-    findBanner->setTooltip("Search the stepfile directory for banner images");
+        findBanner = myLayout.add<WgButton>();
+        findBanner->onPress.bind(this, &DialogSongProperties::onFindBanner, true);
+        findBanner->text.set("{g:folder}");
+        findBanner->setTooltip("Select a banner file directly");
 
-    findBanner = myLayout.add<WgButton>();
-    findBanner->onPress.bind(this, &DialogSongProperties::onFindBanner, true);
-    findBanner->text.set("{g:folder}");
-    findBanner->setTooltip("Select a banner file directly");
+        w = CreateField(myLayout, "CD Title", myCdTitle,
+                        [](std::string& s) { gMetadata->setCdTitlePath(s); });
+        w->setTooltip(
+            "Path of the CD title image (logo of the simfile author)\nRecommended "
+            "size: around 64x48 (DDR/ITG)");
 
-    w = CreateField(myLayout, "CD Title", myCdTitle,
-                    [](std::string& s) { gMetadata->setCdTitlePath(s); });
-    w->setTooltip(
-        "Path of the CD title image (logo of the simfile author)\nRecommended "
-        "size: around 64x48 (DDR/ITG)");
+        auto findCDTitle = myLayout.add<WgButton>();
+        findCDTitle->onPress.bind(this, &DialogSongProperties::onFindCdTitle,
+                                  false);
+        findCDTitle->text.set("{g:search}");
+        findCDTitle->setTooltip(
+            "Search the stepfile directory for CD title images");
 
-    auto findCDTitle = myLayout.add<WgButton>();
-    findCDTitle->onPress.bind(this, &DialogSongProperties::onFindCdTitle,
-                              false);
-    findCDTitle->text.set("{g:search}");
-    findCDTitle->setTooltip(
-        "Search the stepfile directory for CD title images");
+        findCDTitle = myLayout.add<WgButton>();
+        findCDTitle->onPress.bind(this, &DialogSongProperties::onFindCdTitle, true);
+        findCDTitle->text.set("{g:folder}");
+        findCDTitle->setTooltip("Select a cdtitle file directly");
+    });
 
-    findCDTitle = myLayout.add<WgButton>();
-    findCDTitle->onPress.bind(this, &DialogSongProperties::onFindCdTitle, true);
-    findCDTitle->text.set("{g:folder}");
-    findCDTitle->setTooltip("Select a cdtitle file directly");
+    // Preview
+    AddCollapsibleSection(myLayout, mySectionHeaders, "Preview", 418, [&] {
+        myLayout.row().col(72).col(96).col(16).col(96).col(94).col(24);
 
-    myLayout.row().col(418);
-    myLayout.add<WgSeperator>();
-    myLayout.row().col(72).col(96).col(16).col(96).col(94).col(24);
+        auto previewStart = myLayout.add<WgLineEdit>("Preview");
+        previewStart->text.bind(&myPreviewStart);
+        previewStart->setEditable(false);
+        previewStart->setTooltip("The start time of the music preview");
 
-    auto previewStart = myLayout.add<WgLineEdit>("Preview");
-    previewStart->text.bind(&myPreviewStart);
-    previewStart->setEditable(false);
-    previewStart->setTooltip("The start time of the music preview");
+        auto previewEnd = myLayout.add<WgLineEdit>("to");
+        previewEnd->text.bind(&myPreviewEnd);
+        previewEnd->setEditable(false);
+        previewEnd->setTooltip("The end time of the music preview");
 
-    auto previewEnd = myLayout.add<WgLineEdit>("to");
-    previewEnd->text.bind(&myPreviewEnd);
-    previewEnd->setEditable(false);
-    previewEnd->setTooltip("The end time of the music preview");
+        auto setPreview = myLayout.add<WgButton>();
+        setPreview->onPress.bind(this, &DialogSongProperties::onSetPreview);
+        setPreview->text.set("Set region");
+        setPreview->setTooltip("Set the music preview to the selected region");
 
-    auto setPreview = myLayout.add<WgButton>();
-    setPreview->onPress.bind(this, &DialogSongProperties::onSetPreview);
-    setPreview->text.set("Set region");
-    setPreview->setTooltip("Set the music preview to the selected region");
+        auto playPreview = myLayout.add<WgButton>();
+        playPreview->onPress.bind(this, &DialogSongProperties::onPlayPreview);
+        playPreview->text.set("{g:play}");
+        playPreview->setTooltip("Play the music preview");
 
-    auto playPreview = myLayout.add<WgButton>();
-    playPreview->onPress.bind(this, &DialogSongProperties::onPlayPreview);
-    playPreview->text.set("{g:play}");
-    playPreview->setTooltip("Play the music preview");
+        myLayout.row().col(72).col(96).col(16).col(96).col(122);
 
-    myLayout.row().col(72).col(96).col(16).col(96).col(122);
+        mySpinMinBPM = myLayout.add<WgSpinner>("Disp. BPM");
+        mySpinMinBPM->value.bind(&myDisplayBpmRange.min);
+        mySpinMinBPM->onChange.bind(this, &DialogSongProperties::mySetDisplayBpm);
+        mySpinMinBPM->setTooltip("The low value of the display BPM");
 
-    mySpinMinBPM = myLayout.add<WgSpinner>("Disp. BPM");
-    mySpinMinBPM->value.bind(&myDisplayBpmRange.min);
-    mySpinMinBPM->onChange.bind(this, &DialogSongProperties::mySetDisplayBpm);
-    mySpinMinBPM->setTooltip("The low value of the display BPM");
+        mySpinMaxBPM = myLayout.add<WgSpinner>("to");
+        mySpinMaxBPM->value.bind(&myDisplayBpmRange.max);
+        mySpinMaxBPM->onChange.bind(this, &DialogSongProperties::mySetDisplayBpm);
+        mySpinMaxBPM->setTooltip("The high value of the display BPM");
 
-    mySpinMaxBPM = myLayout.add<WgSpinner>("to");
-    mySpinMaxBPM->value.bind(&myDisplayBpmRange.max);
-    mySpinMaxBPM->onChange.bind(this, &DialogSongProperties::mySetDisplayBpm);
-    mySpinMaxBPM->setTooltip("The high value of the display BPM");
-
-    myBpmTypeList = myLayout.add<WgCycleButton>();
-    myBpmTypeList->addItem("Default");
-    myBpmTypeList->addItem("Custom");
-    myBpmTypeList->addItem("Random");
-    myBpmTypeList->value.bind(&myDisplayBpmType);
-    myBpmTypeList->onChange.bind(this, &DialogSongProperties::mySetDisplayBpm);
-    myBpmTypeList->setTooltip("Determines how the BPM preview is displayed");
+        myBpmTypeList = myLayout.add<WgCycleButton>();
+        myBpmTypeList->addItem("Default");
+        myBpmTypeList->addItem("Custom");
+        myBpmTypeList->addItem("Random");
+        myBpmTypeList->value.bind(&myDisplayBpmType);
+        myBpmTypeList->onChange.bind(this, &DialogSongProperties::mySetDisplayBpm);
+        myBpmTypeList->setTooltip("Determines how the BPM preview is displayed");
+    });
 }
 
 void DialogSongProperties::myUpdateWidgets() {
@@ -417,6 +428,21 @@ void DialogSongProperties::onSetPreview() {
     double start = gTempo->rowToTime(region.beginRow);
     double len = gTempo->rowToTime(region.endRow) - start;
     gMetadata->setMusicPreview(start, len);
+}
+
+void DialogSongProperties::saveSettings(XmrNode& options) const {
+    for (size_t i = 0; i < mySectionHeaders.size(); ++i) {
+        std::string key = "section" + std::to_string(i);
+        options.addAttrib(key.c_str(), mySectionHeaders[i]->isCollapsed());
+    }
+}
+
+void DialogSongProperties::loadSettings(const XmrNode& options) {
+    for (size_t i = 0; i < mySectionHeaders.size(); ++i) {
+        std::string key = "section" + std::to_string(i);
+        bool collapsed = options.get(key.c_str(), false);
+        mySectionHeaders[i]->setCollapsed(collapsed);
+    }
 }
 
 void DialogSongProperties::onPlayPreview() {

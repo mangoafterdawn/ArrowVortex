@@ -25,8 +25,12 @@ class WgLabel : public GuiWidget {
     explicit WgLabel(GuiContext* gui);
 
     void onDraw() override;
+    void setAlign(Text::Align align);
 
     TextSlot text;
+
+   private:
+    Text::Align align_ = Text::MC;
 };
 
 /// Push Button GuiWidget.

@@ -624,7 +624,13 @@ static void MapSimfileTags(StrMap& str, FuncMap& map, Simfile* sim) {
 static void MapChartTags(FuncMap& map) {
     MapSharedTags(map);
 
+    map["CHARTNAME"] = [](PARSE_ARGS) {
+        data.chart->chartName = UnescapeTag(str);
+    };
     map["DESCRIPTION"] = [](PARSE_ARGS) {
+        data.chart->chartDescription = UnescapeTag(str);
+    };
+    map["CREDIT"] = [](PARSE_ARGS) {
         data.chart->artist = UnescapeTag(str);
     };
     map["DIFFICULTY"] = [](PARSE_ARGS) {

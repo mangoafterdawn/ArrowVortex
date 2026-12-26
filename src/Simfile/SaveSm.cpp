@@ -55,11 +55,12 @@ static void GiveUnicodeWarning(const std::string& path,
             name.c_str());
     }
 }
-static void GiveSM5DataLossWarning(ExportData& data) {
+static void GiveSscDataLossWarning(ExportData& data, const char* what) {
     if (!data.sscWarning) {
         HudWarning(
-            "This file contains SM5 tempo data that will be lost on save, "
-            "consider saving the file as a .ssc to prevent data loss.");
+            "This file contains %s that will be lost on save, "
+            "consider saving the file as a .ssc to prevent data loss.",
+            what);
         data.sscWarning = true;
     }
 }
@@ -325,7 +326,7 @@ static void WriteDisplayBpm(ExportData& data, const Tempo* tempo) {
 static void WriteTempo(ExportData& data, const Tempo* tempo) {
     // Warn for SM5 tempo segments.
     if (!data.ssc && tempo->segments->count(SIM_SSC) > 0) {
-        GiveSM5DataLossWarning(data);
+        GiveSscDataLossWarning(data, "SSC tempo data");
     }
 
     WriteOffset(data, tempo);
@@ -578,7 +579,12 @@ static void WriteChart(ExportData& data) {
 
     // Warn for split tempo data loss.
     if (!data.ssc && chart->tempo && data.sim->tempo != chart->tempo) {
-        GiveSM5DataLossWarning(data);
+        GiveSscDataLossWarning(data, "per-chart SSC tempo data");
+    }
+
+    // Warn for per-chart SSC tag data loss.
+    if (!data.ssc && (!chart->chartName.empty() || !chart->chartDescription.empty())) {
+        GiveSscDataLossWarning(data, "per-chart SSC data");
     }
 
     // Write the output chart data.
@@ -587,15 +593,18 @@ static void WriteChart(ExportData& data) {
 
     std::string chartStyle = Escape("chart style", chart->style->id);
     std::string chartArtist = Escape("chart artist", chart->artist);
+    std::string chartName = Escape("chart name", chart->chartName);
+    std::string chartDesc = Escape("chart description", chart->chartDescription);
 
     if (data.ssc) {
         WriteTag(data, "NOTEDATA", std::string(), ALWAYS, true);
+        WriteTag(data, "CHARTNAME", chartName, ALWAYS, true);
         WriteTag(data, "STEPSTYPE", chartStyle, ALWAYS, true);
-        WriteTag(data, "DESCRIPTION", chartArtist, ALWAYS, true);
+        WriteTag(data, "DESCRIPTION", chartDesc, ALWAYS, true);
+        WriteTag(data, "CREDIT", chartArtist, ALWAYS, true);
         WriteTag(data, "DIFFICULTY", GetDifficultyString(diff), ALWAYS, true);
         WriteTag(data, "METER", chart->meter, ALWAYS, true);
-        WriteTag(data, "RADARVALUES", RadarToString(chart->radar), ALWAYS,
-                 true);
+        WriteTag(data, "RADARVALUES", RadarToString(chart->radar), ALWAYS, true);
 
         if (chart->tempo) WriteTempo(data, chart->tempo);
 

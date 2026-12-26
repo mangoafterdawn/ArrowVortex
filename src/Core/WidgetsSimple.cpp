@@ -29,14 +29,16 @@ WgLabel::~WgLabel() = default;
 
 WgLabel::WgLabel(GuiContext* gui) : GuiWidget(gui) {}
 
+void WgLabel::setAlign(Text::Align align) { align_ = align; }
+
 void WgLabel::onDraw() {
     recti r = rect_;
 
     TextStyle style;
     style.textFlags = Text::MARKUP | Text::ELLIPSES;
-    if (!isEnabled()) style.textColor = Color32(166);
+    if (!isEnabled()) style.textColor = GuiDraw::getMisc().colDisabled;
 
-    Text::arrange(Text::MC, style, text.get());
+    Text::arrange(align_, style, r.w - 4, text.get());
     Text::draw({r.x + 2, r.y, r.w - 4, r.h});
 }
 

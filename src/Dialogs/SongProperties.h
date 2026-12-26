@@ -65,6 +65,12 @@ class DialogSongProperties : public EditorDialog {
     WgCycleButton* myBpmTypeList;
     WgSpinner *mySpinMinBPM, *mySpinMaxBPM;
     std::string myPreviewStart, myPreviewEnd;
+
+    std::vector<WgCollapsibleHeader*> mySectionHeaders;
+    
+   protected:
+    void loadSettings(const XmrNode& options) override;
+    void saveSettings(XmrNode& options) const override;
 };
 
 };  // namespace Vortex

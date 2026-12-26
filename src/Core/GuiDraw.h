@@ -16,6 +16,8 @@ struct GuiDraw {
         Texture plus, minus, cross;
         Texture check;
         Texture chevron;
+        Texture chevronUp;
+        Texture chevronDown;
     };
 
     struct Button {

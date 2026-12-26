@@ -16,6 +16,8 @@ class DialogChartProperties : public EditorDialog {
    private:
     void myCreateChartProperties();
     void mySetStepArtist();
+    void mySetChartName();
+    void mySetChartDescription();
     void mySetDifficulty();
     void mySetRating();
     void myCalcRating();
@@ -45,9 +47,14 @@ class DialogChartProperties : public EditorDialog {
     WgLabel* my16thMeasureCount;
     WgDroplist* myStyleList;
     std::string myStepArtist;
+    std::string myChartName;
+    std::string myChartDescription;
     bool myCompressedBreakdown = false;
 
     int myRating = 1, myDifficulty = 0, myStyle = 0;
+   protected:
+    void loadSettings(const XmrNode& options) override;
+    void saveSettings(XmrNode& options) const override;
 };
 
 class DialogChartProperties::BreakdownWidget : public GuiWidget {

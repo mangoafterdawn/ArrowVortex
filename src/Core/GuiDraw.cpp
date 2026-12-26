@@ -194,6 +194,19 @@ static void CreateIcons() {
     c.line(40, 32, 24, 52, 8);
     GD->icons.chevron = c.createTexture();
 
+    // Chevron up : up pointing ^ symbol
+    c.clear(1.0f);
+    c.line(12, 40, 32, 24, 8);
+    c.line(32, 24, 52, 40, 8);
+    GD->icons.chevronUp = c.createTexture();
+    
+    // Chevron up : down pointing v symbol
+    c.clear(1.0f);
+    c.line(12, 24, 32, 40, 8);
+    c.line(32, 40, 52, 24, 8);
+    GD->icons.chevronDown = c.createTexture();
+
+
     // Check : checkmark.
     c = Canvas(80, 80, 1.f);
     float check[12] = {56, 80, 40, 0, 16, 32, 0, 8, 80, 40, 24, 48};

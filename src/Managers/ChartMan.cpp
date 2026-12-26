@@ -11,6 +11,7 @@
 
 #include <Managers/SimfileMan.h>
 #include <Managers/NoteMan.h>
+#include <Managers/SimfileMan.h>
 
 namespace Vortex {
 
@@ -23,10 +24,12 @@ struct ChartManImpl : public ChartMan {
     Chart* myChart;
 
     History::EditId myApplyStepArtistId;
+    History::EditId myApplyChartNameId;
+    History::EditId myApplyChartDescriptionId;
     History::EditId myApplyMeterId;
     History::EditId myApplyDifficultyId;
 
-    // ================================================================================================
+    // ============================================================================================
     // ChartManImpl :: constructor and destructor.
 
     ~ChartManImpl() = default;
@@ -35,11 +38,13 @@ struct ChartManImpl : public ChartMan {
         myChart = nullptr;
 
         myApplyStepArtistId = gHistory->addCallback(ApplyStepArtist);
+        myApplyChartNameId = gHistory->addCallback(ApplyChartName);
+        myApplyChartDescriptionId = gHistory->addCallback(ApplyChartDescription);
         myApplyMeterId = gHistory->addCallback(ApplyMeter);
         myApplyDifficultyId = gHistory->addCallback(ApplyDifficulty);
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // ChartManImpl :: update functions.
 
     void update(Chart* chart) override { myChart = chart; }
@@ -76,7 +81,72 @@ struct ChartManImpl : public ChartMan {
         return msg;
     }
 
-    // ================================================================================================
+    // ============================================================================================
+    // ChartManImpl :: chart name editing.
+
+    void myQueueChartName(std::string chartName) {
+        WriteStream stream;
+        stream.writeStr(myChart->chartName);
+        stream.writeStr(chartName);
+        gHistory->addEntry(myApplyChartNameId, stream.data(), stream.size(),
+                           myChart);
+    }
+
+    static std::string ApplyChartName(ReadStream& in, History::Bindings bound,
+                                      bool undo, bool redo) {
+        std::string msg;
+        std::string before = in.readStr();
+        std::string after = in.readStr();
+        if (in.success()) {
+            const std::string& newVal = undo ? before : after;
+
+            msg = bound.chart->description();
+            msg = msg + " :: ";
+            msg = msg + (undo ? "reverted" : "changed");
+            msg = msg + " chart name to ";
+            msg = msg + newVal;
+
+            gSimfile->openChart(bound.chart);
+            bound.chart->chartName = newVal;
+            gEditor->reportChanges(VCM_CHART_PROPERTIES_CHANGED);
+        }
+        return msg;
+    }
+
+    // ============================================================================================
+    // ChartManImpl :: chart description editing.
+
+    void myQueueChartDescription(std::string description) {
+        WriteStream stream;
+        stream.writeStr(myChart->chartDescription);
+        stream.writeStr(description);
+        gHistory->addEntry(myApplyChartDescriptionId, stream.data(),
+                           stream.size(), myChart);
+    }
+
+    static std::string ApplyChartDescription(ReadStream& in,
+                                             History::Bindings bound, bool undo,
+                                             bool redo) {
+        std::string msg;
+        std::string before = in.readStr();
+        std::string after = in.readStr();
+        if (in.success()) {
+            const std::string& newVal = undo ? before : after;
+
+            msg = bound.chart->description();
+            msg = msg + " :: ";
+            msg = msg + (undo ? "reverted" : "changed");
+            msg = msg + " description to ";
+            msg = msg + newVal;
+
+            gSimfile->openChart(bound.chart);
+            bound.chart->chartDescription = newVal;
+            gEditor->reportChanges(VCM_CHART_PROPERTIES_CHANGED);
+        }
+        return msg;
+    }
+
+    // ============================================================================================
     // ChartManImpl :: meter editing.
 
     void myQueueMeter(int meter) {
@@ -108,7 +178,7 @@ struct ChartManImpl : public ChartMan {
         return msg;
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // ChartManImpl :: difficulty editing.
 
     void myQueueDifficulty(Difficulty difficulty) {
@@ -141,7 +211,7 @@ struct ChartManImpl : public ChartMan {
         return msg;
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // ChartManImpl :: set functions.
 
     void setDifficulty(Difficulty difficulty) override {
@@ -156,13 +226,25 @@ struct ChartManImpl : public ChartMan {
         }
     }
 
+    void setChartName(std::string chartName) override {
+        if (myChart && myChart->chartName != chartName) {
+            myQueueChartName(chartName);
+        }
+    }
+
+    void setChartDescription(std::string description) override {
+        if (myChart && myChart->chartDescription != description) {
+            myQueueChartDescription(description);
+        }
+    }
+
     void setMeter(int meter) override {
         if (myChart && myChart->meter != meter) {
             myQueueMeter(meter);
         }
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // ChartManImpl :: get functions.
 
     bool isOpen() const override { return (myChart != nullptr); }
@@ -171,6 +253,14 @@ struct ChartManImpl : public ChartMan {
 
     std::string getStepArtist() const override {
         return myChart ? myChart->artist : std::string();
+    }
+
+    std::string getChartName() const override {
+        return myChart ? myChart->chartName : std::string();
+    }
+
+    std::string getChartDescription() const override {
+        return myChart ? myChart->chartDescription : std::string();
     }
 
     Difficulty getDifficulty() const override {
@@ -185,7 +275,7 @@ struct ChartManImpl : public ChartMan {
 
     const Chart* get() const override { return myChart; }
 
-    // ================================================================================================
+    // ============================================================================================
     // ChartManImpl :: stream breakdown.
 
     enum StreamType { STREAM_BREAK, STREAM_16TH, STREAM_24TH, STREAM_32ND };

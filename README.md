@@ -1,9 +1,10 @@
 # "Sections" fork
 
-This fork contains a couple changes and additions to the editor for quality of life improvement. These changes include:
+This fork contains a couple changes and additions to the editor in its `sections` branch for quality of life improvement, as well as adding useful functionality for charting 4+ panel stamina and (to a certain extent) tech. These changes include:
 
-- Support collapsible sections in dialogs.
+- Support collapsible sections in dialogs
   - Adds support for collapsible dialog sections, as well as saving the state of those collapsed sections on program / dialog close.
+  - Implemented on "SIMFILE PROPERTIES" and "CHART PROPERTIES" dialog boxes.
 - Support editing / loading new `.ssc` fields
   - Adds support for editing and loading the `#CHARTNAME`, `#DESCRIPTION`, and `#CREDIT` per-chart fields when saving and loading `.ssc` files. 
   - NOTE: Previous versions of ArrowVortex saved `.ssc` files using `#DESCRIPTION` as the de-facto "Step artist" field. The current paradigm has `#CREDIT` as the Step artist field, `#DESCRIPTION` as the technique / breakdown field, and `#CHARTNAME` as a naming field for each chart difficulty. Therefore, `.ssc` files created before this change will have their Step artist be located in the `#DESCRIPTION` field until they are updated.
@@ -31,6 +32,8 @@ This fork contains a couple changes and additions to the editor for quality of l
       - This does not delete the notes within the section. It just deletes the section itself.
     - If a section has local edits, those edits can be reverted by clicking the refresh icon that replaces the (*) icon.
       - If a region or specific notes are highlighted, you can choose to revert just those notes in the dialog box.
+
+These features were implemented with 4+ panel stamina charting in mind. Several of the features (such as tracking / visualizing candles, mono, etc.) are somewhat optimized for this purpose, but can be used in other forms of 4+ panel charting too.
 
 # ArrowVortex
 

@@ -61,7 +61,7 @@ struct Simfile : NonCopyable {
     double previewStart = 0.0;
     double previewLength = 0.0;
 
-    bool isSelectable = false;
+    bool isSelectable = true;
 };
 
 // Returns the abbreviation of the given simfile format.

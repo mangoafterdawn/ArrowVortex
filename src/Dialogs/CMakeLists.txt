@@ -24,6 +24,7 @@ list(APPEND SRC
 	"AdjustTempoSM5.cpp"
 	"ChartList.cpp"
 	"ChartProperties.cpp"
+	"Sections.cpp"
 	"CustomSnap.cpp"
 	"DancingBot.cpp"
 	"Dialog.cpp"

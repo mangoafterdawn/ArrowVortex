@@ -146,6 +146,7 @@ struct MenuBarImpl : public Menubar {
         Item* hChart = newMenu();
         add(hChart, OPEN_DIALOG_CHART_LIST, "Chart list...");
         add(hChart, OPEN_DIALOG_CHART_PROPERTIES, "Properties...");
+        add(hChart, OPEN_DIALOG_SECTIONS, "Sections...");
         add(hChart, OPEN_DIALOG_DANCING_BOT, "Dancing bot...");
         sep(hChart);
         add(hChart, OPEN_DIALOG_NEW_CHART, "New chart...");

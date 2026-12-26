@@ -57,6 +57,11 @@ struct Notefield {
 
     virtual int getCandleLabelRowAt(int x, int y) = 0;
 
+    virtual bool clickSectionButton(int x, int y) = 0;
+    virtual bool getSectionCropEdgeAt(int x, int y, int* outSectionId,
+                                      bool* outStart) = 0;
+    virtual bool getSectionShiftButtonAt(int x, int y, int* outSectionId) = 0;
+    virtual void setActiveShiftDrag(int sectionId) = 0;
 };
 
 extern Notefield* gNotefield;

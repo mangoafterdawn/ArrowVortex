@@ -30,6 +30,8 @@
 #include <Managers/TempoMan.h>
 #include <Managers/NoteMan.h>
 #include <Managers/NoteskinMan.h>
+#include <Managers/SectionMan.h>
+
 
 #define SIMFILE_MAN ((SimfileManImpl*)gSimfile)
 
@@ -213,6 +215,13 @@ struct SimfileManImpl : public SimfileMan {
 
         gEditor->reportChanges(VCM_ALL_CHANGES);
 
+        // Load .avsections sidecar if present.
+        fs::path avPath = path;
+        avPath.replace_extension(".avsections");
+        if (fs::exists(avPath) && gSectionMan) {
+            gSectionMan->load(avPath);
+        }
+
         return true;
     }
 
@@ -233,12 +242,22 @@ struct SimfileManImpl : public SimfileMan {
 
         gHistory->onFileSaved();
 
+        // Save .avsections sidecar.
+        if (gSectionMan) {
+            fs::path avPath = utf8ToPath(dir);
+            avPath.append(stringToUtf8(name));
+            avPath.replace_extension(".avsections");
+            gSectionMan->save(avPath);
+        }
+
         return result;
     }
 
     void close() override {
         if (!mySimfile) return;
 
+        if (gSectionMan) gSectionMan->clear();
+        
         delete mySimfile;
         mySimfile = nullptr;
 

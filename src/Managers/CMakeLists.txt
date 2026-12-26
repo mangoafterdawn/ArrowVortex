@@ -13,6 +13,7 @@ list(APPEND SRC
 	"MetadataMan.cpp"
 	"NoteMan.cpp"
 	"NoteskinMan.cpp"
+	"SectionMan.cpp"
 	"SimfileMan.cpp"
 	"StyleMan.cpp"
 	"TempoMan.cpp"

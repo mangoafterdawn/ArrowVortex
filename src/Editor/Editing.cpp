@@ -27,6 +27,7 @@
 #include <Editor/TempoBoxes.h>
 #include <Editor/View.h>
 
+#include <Managers/SectionMan.h>
 #include <Managers/ChartMan.h>
 #include <Managers/NoteMan.h>
 #include <Managers/SimfileMan.h>
@@ -791,6 +792,9 @@ struct EditingImpl : public Editing {
             gHistory->startChain();
             gTempo->insertRows(row, numRows, curChartOnly);
             gNotes->insertRows(row, numRows, curChartOnly);
+            if (gSectionMan) {
+                gSectionMan->insertRows(row, numRows, curChartOnly);
+            }
             gHistory->finishChain((numRows > 0) ? "Insert beats"
                                                 : "Delete beats");
         }

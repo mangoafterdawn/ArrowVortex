@@ -1,5 +1,3 @@
-#include <Editor/View.h>
-
 #include <algorithm>
 #include <cmath>
 
@@ -8,15 +6,20 @@
 #include <Core/Utils.h>
 #include <Core/Xmr.h>
 
+#include <Dialogs/Dialog.h>
+
 #include <System/System.h>
 
 #include <Editor/Action.h>
 #include <Editor/Editor.h>
 #include <Editor/Menubar.h>
 #include <Editor/Music.h>
+#include <Editor/View.h>
+
 #include <Managers/ChartMan.h>
 #include <Managers/MetadataMan.h>
 #include <Managers/NoteskinMan.h>
+#include <Managers/SectionMan.h>
 #include <Managers/SimfileMan.h>
 #include <Managers/StyleMan.h>
 #include <Managers/TempoMan.h>
@@ -30,6 +33,7 @@
 #include <Editor/Waveform.h>
 
 namespace Vortex {
+
 namespace {};  // anonymous namespace
 
 // ================================================================================================
@@ -44,7 +48,6 @@ struct ViewImpl : public View, public InputHandler {
     double myCursorTime = 0.0, myCursorBeat = 0.0;
     int myHoveredRow = 0;
     double myHoveredTime = 0.0, myHoveredBeat = 0.0;
-
     int myReceptorY = 192, myReceptorX = 0, myPreviewOffset = 640;
     double myZoomLevel = 8, myScaleLevel = 4;
     bool myIsDraggingReceptors = false, myIsDraggingReceptorsPreview = false;
@@ -53,9 +56,25 @@ struct ViewImpl : public View, public InputHandler {
     bool myUseChartPreview = false;
     int myCustomSnap = 20;
     int myCustomSnapSteps[193];
-    SnapType mySnapType = ST_NONE;
+    SnapType mySnapType = ST_4TH;
 
-    // ================================================================================================
+    // Section crop-handle dragging.
+    bool myIsDraggingCrop = false;
+    int myCropDragSectionId = -1;  // -1 == the placement preview copy
+    bool myCropDragStart = false;
+    bool myCropDragIsBase = false;
+    SectionMods myCropDragOrigMods;
+    int myCropDragOrigLengthRows = 0;
+
+    // Section shift-icon dragging.
+    bool myIsDraggingShift = false;
+    int myShiftDragSectionId = -1;
+    int myShiftDragStartY = 0;
+    int myShiftDragLastSteps = 0;
+    bool myShiftDragMoved = false;
+    SectionMods myShiftDragOrigMods;
+
+    // ============================================================================================
     // ViewImpl :: constructor / destructor.
 
     ~ViewImpl() = default;
@@ -65,7 +84,7 @@ struct ViewImpl : public View, public InputHandler {
         rect_ = {0, 0, windowSize.x, windowSize.y};
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // ViewImpl :: load / save settings.
 
     void loadSettings(XmrNode& settings) {
@@ -81,11 +100,14 @@ struct ViewImpl : public View, public InputHandler {
             view->get("receptorY", &myReceptorY);
             view->get("previewOffset", &myPreviewOffset);
 
+            int snapType_ = mySnapType;
+            view->get("snapType", &snapType_);
+            mySnapType = static_cast<SnapType>(
+                std::clamp(snapType_, 0, NUM_SNAP_TYPES - 1));
             myCustomSnap = std::clamp(myCustomSnap, 5, 191);
             myZoomLevel = std::clamp(myZoomLevel, -2.0, 16.0);
             myScaleLevel = std::clamp(myScaleLevel, 1.0, 10.0);
         }
-
         updateScrollValues();
         updateCustomSnapSteps();
     }
@@ -93,7 +115,6 @@ struct ViewImpl : public View, public InputHandler {
     void saveSettings(XmrNode& settings) override {
         XmrNode* view = settings.child("view");
         if (!view) view = settings.addChild("view");
-
         view->addAttrib("useTimeBasedView", myUseTimeBasedView);
         view->addAttrib("useReverseScroll", myUseReverseScroll);
         view->addAttrib("useChartPreview", myUseChartPreview);
@@ -103,17 +124,18 @@ struct ViewImpl : public View, public InputHandler {
         view->addAttrib("receptorX", static_cast<long>(myReceptorX));
         view->addAttrib("receptorY", static_cast<long>(myReceptorY));
         view->addAttrib("previewOffset", static_cast<long>(myPreviewOffset));
+        view->addAttrib("snapType", static_cast<long>(mySnapType));
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // ViewImpl :: event handling.
 
     void onMouseScroll(MouseScroll& evt) override {
         if (evt.handled) return;
         if (gTempo->getTweakMode() &&
-            (evt.keyflags & (Keyflag::CTRL | Keyflag::ALT)))
+            (evt.keyflags & (Keyflag::CTRL | Keyflag::ALT))) {
             return;
-
+        }
         if (mySnapType > 0) {
             setCursorRow(snapRow(myCursorRow, evt.up ? SNAP_UP : SNAP_DOWN));
         } else {
@@ -129,6 +151,36 @@ struct ViewImpl : public View, public InputHandler {
     }
 
     void onMousePress(MousePress& evt) override {
+        if (evt.handled) return;
+
+        if (myIsDraggingShift && evt.button == Mouse::RMB) {
+            cancelShiftDrag();
+            evt.handled = true;
+            return;
+        }
+
+        if (myIsDraggingCrop && evt.button == Mouse::RMB) {
+            cancelCropDrag();
+            evt.handled = true;
+            return;
+        }
+
+        if (evt.button == Mouse::LMB && gNotefield &&
+            gNotefield->clickSectionButton(evt.x, evt.y)) {
+            evt.handled = true;
+            return;
+        }
+
+        if (evt.button == Mouse::LMB && tryStartShiftDrag(evt.x, evt.y)) {
+            evt.handled = true;
+            return;
+        }
+        
+        if (evt.button == Mouse::LMB && tryStartCropDrag(evt.x, evt.y)) {
+            evt.handled = true;
+            return;
+        }
+
         if (evt.button == Mouse::LMB && gNotefield) {
             int candleRow = gNotefield->getCandleLabelRowAt(evt.x, evt.y);
             if (candleRow != -1) {
@@ -154,18 +206,32 @@ struct ViewImpl : public View, public InputHandler {
         if (!evt.handled && evt.button == Mouse::MMB) {
             Vortex::vec2i mouse_pos = gSystem->getMousePos();
             Vortex::ChartOffset ofs = gView->yToOffset(mouse_pos.y);
-
             setCursorRow(snapRow(offsetToRow(ofs), SnapDir::SNAP_CLOSEST));
             evt.handled = true;
         }
     }
 
     void onMouseRelease(MouseRelease& evt) override {
+        
+        // Finish a section shift drag
+        if (myIsDraggingShift && evt.button == Mouse::LMB) {
+            finishShiftDrag(true);
+            evt.handled = true;
+            return;
+        }
+
+        // Finish a section crop drag
+        if (myIsDraggingCrop && evt.button == Mouse::LMB) {
+            finishCropDrag(true);
+            evt.handled = true;
+            return;
+        }
+
         // Finish receptor dragging.
         if (evt.button == Mouse::LMB && myIsDraggingReceptors) {
             myIsDraggingReceptors = false;
         }
-        // Finish receptor dragging.
+        // Finish preview receptor dragging.
         else if (evt.button == Mouse::LMB && myIsDraggingReceptorsPreview) {
             myIsDraggingReceptorsPreview = false;
         }
@@ -177,10 +243,11 @@ struct ViewImpl : public View, public InputHandler {
 
         // Starting/pausing the song.
         if (kc == Key::SPACE) {
-            if (gMusic->isPaused())
+            if (gMusic->isPaused()) {
                 gMusic->play();
-            else
+            } else {
                 gMusic->pause();
+            }
             evt.handled = true;
             return;
         }
@@ -190,15 +257,206 @@ struct ViewImpl : public View, public InputHandler {
         if (evt.handled) return;
     }
 
-    // ================================================================================================
-    // ViewImpl :: member function
+    // ============================================================================================
+    // ViewImpl :: section crop-handle dragging.
+
+    int cropStepRows() {
+        int q = std::max(1, getSnapQuant());
+        return std::max(1, ROWS_PER_MEASURE / q);
+    }
+
+    bool tryStartCropDrag(int x, int y) {
+        int sid = 0;
+        bool isStartEdge = false;
+        if (!gNotefield ||
+            !gNotefield->getSectionCropEdgeAt(x, y, &sid, &isStartEdge)) {
+            return false;
+        }
+
+        if (sid == -1) {
+            const Section* p = gSectionMan->getPreviewCopy();
+            if (!p) return false;
+            myIsDraggingCrop = true;
+            myCropDragSectionId = -1;
+            myCropDragStart = isStartEdge;
+            myCropDragIsBase = false;
+            myCropDragOrigMods = p->mods;
+            myCropDragOrigLengthRows = p->lengthRows;
+            return true;
+        }
+
+        const Section* s = gSectionMan->findSection(sid);
+        if (!s) return false;
+        myIsDraggingCrop = true;
+        myCropDragSectionId = sid;
+        myCropDragStart = isStartEdge;
+        myCropDragIsBase = s->isBase;
+        myCropDragOrigMods = s->mods;
+        myCropDragOrigLengthRows = s->lengthRows;
+        gSectionMan->beginSectionModify(sid);
+        return true;
+    }
+
+    void updateCropDrag(int snappedRow) {
+        if (!gSectionMan || !myIsDraggingCrop) return;
+
+        const Section* s = (myCropDragSectionId == -1)
+                               ? gSectionMan->getPreviewCopy()
+                               : gSectionMan->findSection(myCropDragSectionId);
+        if (!s) {
+            cancelCropDrag();
+            return;
+        }
+
+        if (myCropDragIsBase) {
+            int baseStart = s->startRow;
+            int baseLen = s->lengthRows;
+            int baseEnd = baseStart + baseLen;
+
+            int q = std::max(1, getSnapQuant());
+            int minLen = std::max(1, 192 / q);
+
+            if (myCropDragStart) {
+                int newStart = std::clamp(snappedRow, 0, baseEnd - minLen);
+                int newLen = baseEnd - newStart;
+                gSectionMan->applyBaseRangeSilent(s->id, newStart, newLen);
+            } else {
+                int newEnd = std::max(baseStart + minLen, snappedRow);
+                int newLen = newEnd - baseStart;
+                gSectionMan->applyBaseLengthSilent(s->id, newLen);
+            }
+            return;
+        }
+
+        int baseStart = s->startRow;
+        int fullLen = myCropDragOrigLengthRows;
+        int cropQuant = std::max(1, myCropDragOrigMods.cropQuant);
+        int cropStep = std::max(1, ROWS_PER_MEASURE / cropQuant);
+        int origCropStart = std::max(0, myCropDragOrigMods.cropStart);
+        int origLen = (myCropDragOrigMods.cropLength >= 0)
+                          ? myCropDragOrigMods.cropLength
+                          : std::max(0, fullLen - origCropStart);
+        int origStart = baseStart + origCropStart;
+        int origEnd = origStart + origLen;
+
+        auto snapToCropQuant = [&](int row) {
+            int rel = row - baseStart;
+            int snapped =
+                static_cast<int>(std::round(static_cast<double>(rel) /
+                                            cropStep)) *
+                cropStep;
+            return baseStart + snapped;
+        };
+        int cropSnappedRow = snapToCropQuant(snappedRow);
+
+        SectionMods mods = myCropDragOrigMods;
+        if (myCropDragStart) {
+            // Trim from the start; the end stays pinned.
+            int newStart =
+                std::clamp(cropSnappedRow, baseStart, origEnd - cropStep);
+            int newCropStart = newStart - baseStart;
+            int newLen = std::min(origEnd - newStart, fullLen - newCropStart);
+            mods.cropStart = newCropStart;
+            mods.cropLength = (newCropStart + newLen >= fullLen) ? -1 : newLen;
+        } else {
+            // Trim from the end; the start stays pinned.
+            int newEnd = std::clamp(cropSnappedRow, origStart + cropStep,
+                                    baseStart + fullLen);
+            int newLen = newEnd - origStart;
+            mods.cropStart = origCropStart;
+            mods.cropLength =
+                (origCropStart + newLen >= fullLen) ? -1 : newLen;
+        }
+
+        if (myCropDragSectionId == -1) {
+            gSectionMan->previewUpdateCopy(-1, mods);
+        } else {
+            gSectionMan->applyCopyModsSilent(s->id, mods);
+        }
+    }
+
+    void finishCropDrag(bool commit) {
+        if (myIsDraggingCrop && gSectionMan && myCropDragSectionId != -1) {
+            gSectionMan->endSectionModify(commit);
+        }
+        myIsDraggingCrop = false;
+        myCropDragSectionId = -1;
+    }
+
+    void cancelCropDrag() { finishCropDrag(false); }
+
+    bool tryStartShiftDrag(int x, int y) {
+        int sid = -2;
+        if (!gNotefield || !gNotefield->getSectionShiftButtonAt(x, y, &sid)) {
+            return false;
+        }
+        const Section* s = (sid == -1) ? gSectionMan->getPreviewCopy()
+                                       : gSectionMan->findSection(sid);
+        if (!s || s->isBase) return false;
+        myIsDraggingShift = true;
+        myShiftDragSectionId = sid;
+        myShiftDragStartY = y;
+        myShiftDragLastSteps = s->mods.shiftSteps;
+        myShiftDragMoved = false;
+        myShiftDragOrigMods = s->mods;
+        if (sid != -1) gSectionMan->beginSectionModify(sid);
+        gNotefield->setActiveShiftDrag(sid);
+        return true;
+    }
+
+    void updateShiftDrag(int mouseY) {
+        if (!gSectionMan || !myIsDraggingShift) return;
+        int pxPerStep = std::max(4, gSystem->applyScaleFactor(10));
+        int deltaSteps = (myShiftDragStartY - mouseY) / pxPerStep;
+        if (deltaSteps != 0) myShiftDragMoved = true;
+
+        int newSteps =
+            std::clamp(myShiftDragOrigMods.shiftSteps + deltaSteps, -256, 256);
+        if (newSteps == myShiftDragLastSteps) return;
+        myShiftDragLastSteps = newSteps;
+
+        SectionMods mods = myShiftDragOrigMods;
+        mods.shiftSteps = newSteps;
+        if (myShiftDragSectionId == -1) {
+            gSectionMan->previewUpdateCopy(-1, mods);
+        } else {
+            gSectionMan->applyCopyModsSilent(myShiftDragSectionId, mods);
+        }
+    }
+
+    void finishShiftDrag(bool commit) {
+        if (!myIsDraggingShift) return;
+        int sid = myShiftDragSectionId;
+        bool moved = myShiftDragMoved;
+        if (gSectionMan) {
+            if (sid == -1) {
+                if (!commit) {
+                    gSectionMan->previewUpdateCopy(-1, myShiftDragOrigMods);
+                }
+            } else {
+                gSectionMan->endSectionModify(commit && moved);
+            }
+        }
+        if (gNotefield) gNotefield->setActiveShiftDrag(-1);
+        myIsDraggingShift = false;
+        myShiftDragSectionId = -1;
+        myShiftDragMoved = false;
+
+        if (commit && !moved && sid >= -1) {
+            gEditor->openDialog(DIALOG_SECTIONS);
+            std::string focus = std::to_string(sid) + ":shift";
+            gEditor->setDialogFocus(DIALOG_SECTIONS, focus.c_str());
+        }
+    }
+
+    void cancelShiftDrag() { finishShiftDrag(false); }
+
+    // ============================================================================================
+    // ViewImpl :: member functions.
 
     double getZoomLevel() const override { return myZoomLevel; }
-
     double getScaleLevel() const override { return myScaleLevel; }
-
     int getCustomSnap() const override { return myCustomSnap; }
-
     SnapType getSnapType() const override { return mySnapType; }
 
     int getSnapQuant() override {
@@ -210,36 +468,30 @@ struct ViewImpl : public View, public InputHandler {
     }
 
     bool isTimeBased() const override { return myUseTimeBasedView; }
-
     bool hasReverseScroll() const override { return myUseReverseScroll; }
-
     bool hasChartPreview() const override { return myUseChartPreview; }
-
     double getPixPerSec() const override { return myPixPerSec; }
-
     double getPixPerRow() const override { return myPixPerRow; }
-
     double getPixPerOfs() const override {
         return myUseTimeBasedView ? myPixPerSec : myPixPerRow;
     }
 
     int getCursorRow() const override { return myCursorRow; }
-
     double getCursorTime() const override { return myCursorTime; }
-
     double getCursorBeat() const override { return myCursorBeat; }
-
     double getCursorOffset() const override {
         return myUseTimeBasedView ? myCursorTime : myCursorRow;
     }
 
     int getHoveredRow() const override { return myHoveredRow; }
-
     double getHoveredTime() const override { return myHoveredTime; }
-
     double getHoveredBeat() const override { return myHoveredBeat; }
 
     void onChanges(int changes) override {
+        if (changes & (VCM_FILE_CHANGED | VCM_CHART_CHANGED)) {
+            cancelCropDrag();
+            cancelShiftDrag();
+        }
         if (changes & VCM_TEMPO_CHANGED) {
             myCursorTime = gTempo->rowToTime(myCursorRow);
         }
@@ -253,15 +505,28 @@ struct ViewImpl : public View, public InputHandler {
 
         handleInputs(gSystem->getEvents());
 
-        // handle receptor dragging.
+        // Continue a section crop drag.
+        if (myIsDraggingCrop) {
+            int row = offsetToRow(yToOffset(mpos.y));
+            updateCropDrag(myCropDragIsBase ? snapRow(row, SNAP_CLOSEST) : row);
+            gSystem->setCursor(Cursor::SIZE_NS);
+        }
+
+        if (myIsDraggingShift) {
+            updateShiftDrag(mpos.y);
+            gSystem->setCursor(Cursor::SIZE_NS);
+        }
+
+        // Handle receptor dragging.
         if (myIsDraggingReceptors) {
             myReceptorX = mpos.x - CenterX(rect_);
             myReceptorY = mpos.y - rect_.y;
         }
-        // handle preview receptor dragging.
+        // Handle preview receptor dragging.
         else if (myIsDraggingReceptorsPreview) {
             auto mx = mpos.x - CenterX(rect_) - myReceptorX;
-            auto ofs = (mx << 8) / gSystem->applyScaleFactor(64 * myScaleLevel);
+            auto ofs =
+                (mx << 8) / gSystem->applyScaleFactor(64 * myScaleLevel);
             myPreviewOffset = ofs;
         }
 
@@ -290,7 +555,7 @@ struct ViewImpl : public View, public InputHandler {
             }
         }
 
-        // Update the cursor row.
+        // Update the hovered row.
         if (mpos.x >= notefieldCoords.xl && mpos.x <= notefieldCoords.xr) {
             auto offsetrow = gView->offsetToRow(gView->yToOffset(mpos.y));
             int row = gView->snapRow(offsetrow, SNAP_CLOSEST);
@@ -386,8 +651,6 @@ struct ViewImpl : public View, public InputHandler {
     void setCustomSnap(int size) override {
         if (size < 4) size = 4;
         if (size > 192) size = 192;
-        // If the custom snap is a non-custom value, set the snap to that value
-        // instead
         for (int i = 0; i < ST_CUSTOM; i++) {
             if (192 / sRowSnapTypes[i] == size) {
                 setSnapType(i);
@@ -428,9 +691,7 @@ struct ViewImpl : public View, public InputHandler {
 
     void setCursorToNextInterval(int rows) override {
         if (gView->hasReverseScroll()) rows = rows * -1;
-
         int rowsInInterval = abs(rows);
-
         if (rows < 0) {
             int delta = myCursorRow % rowsInInterval;
             if (delta == 0 ||
@@ -447,43 +708,36 @@ struct ViewImpl : public View, public InputHandler {
     void setCursorToStream(bool top) override {
         if (gNotes->empty()) return;
         if (gView->hasReverseScroll()) top = !top;
-
         auto first = gNotes->begin(), n = first;
         auto last = gNotes->end() - 1;
         if (first >= last) return;
-
         if (top) {
-            // Advance to the first note on/after the cursor row.
             while (n != last && n->row < myCursorRow) ++n;
             if (n != first) {
-                // Go back to the first note before it with different interval.
                 int interval = n->row - (n - 1)->row;
                 while (n != first && (n->row - (n - 1)->row) == interval) --n;
             }
         } else {
-            // Advance to the last note before/on the cursor row.
             while (n != last && (n + 1)->row <= myCursorRow) ++n;
             if (n != last) {
-                // Advance to the first note after it with a different interval.
                 int interval = n->row - (n + 1)->row;
                 while (n != last && (n->row - (n + 1)->row) == interval) ++n;
             }
         }
-
         setCursorRow(n->row);
     }
 
     void setCursorToSelection(bool top) override {
         if (gView->hasReverseScroll()) top = !top;
-
         auto region = gSelection->getSelectedRegion();
         if (!region.isEmpty()) {
             setCursorRow(top ? region.beginRow : region.endRow);
         } else {
             NoteList notes;
             gSelection->getSelectedNotes(notes);
-            if (notes.size())
+            if (notes.size()) {
                 setCursorRow(top ? notes.begin()->row : (notes.end() - 1)->row);
+            }
         }
     }
 
@@ -513,10 +767,10 @@ struct ViewImpl : public View, public InputHandler {
         out.y = rect_.y + myReceptorY;
         out.xc = rect_.x + rect_.w / 2 + myReceptorX;
         if (noteskin) {
-            out.xl =
-                out.xc + gSystem->applyScaleFactor(applyZoom(noteskin->leftX));
-            out.xr =
-                out.xc + gSystem->applyScaleFactor(applyZoom(noteskin->rightX));
+            out.xl = out.xc +
+                     gSystem->applyScaleFactor(applyZoom(noteskin->leftX));
+            out.xr = out.xc +
+                     gSystem->applyScaleFactor(applyZoom(noteskin->rightX));
         } else {
             int w = gSystem->applyScaleFactor(applyZoom(128));
             out.xl = out.xc - w;
@@ -598,9 +852,7 @@ struct ViewImpl : public View, public InputHandler {
     }
 
     int getWidth() const override { return rect_.w; }
-
     int getHeight() const override { return rect_.h; }
-
     const recti& getRect() const override { return rect_; }
 
     void adjustForPreview(bool enabled) override {
@@ -629,7 +881,6 @@ struct ViewImpl : public View, public InputHandler {
                 return (up < down) ? uprow : downrow;
             }
         } else {
-            // Up and down are switched when reverse scroll is enabled.
             if (gView->hasReverseScroll()) {
                 switch (dir) {
                     case SNAP_UP:
@@ -640,12 +891,8 @@ struct ViewImpl : public View, public InputHandler {
                         break;
                 };
             }
-
-            // Bump the row by one so the snap will jump to the next position if
-            // the given row is equal to the snap row.
             row = row + ((dir == SNAP_UP) ? -1 : 1);
 
-            // Custom snaps
             if (mySnapType == ST_CUSTOM) {
                 int measure = row / 192, measurerow = row % 192;
                 if (dir == SNAP_UP) {
@@ -664,27 +911,22 @@ struct ViewImpl : public View, public InputHandler {
                     }
                 }
                 row = measure * 192 + measurerow;
-            } else  // Regular case, snap is divisible by 192.
-            {
+            } else {
                 int snap = sRowSnapTypes[mySnapType];
                 if (row % snap && dir != SNAP_UP) row += snap;
                 row -= row % snap;
             }
-
             return row;
         }
     }
 
     bool isAlignedToSnap(int row) override {
         int snap = sRowSnapTypes[mySnapType];
-
-        // Special case, custom snapping.
         if (snap == 0) {
             return std::find(myCustomSnapSteps,
                              myCustomSnapSteps + myCustomSnap,
                              row % 192) != myCustomSnapSteps + myCustomSnap;
         }
-
         return (row % snap == 0);
     }
 
@@ -707,7 +949,6 @@ struct ViewImpl : public View, public InputHandler {
         }
         return false;
     }
-
 };  // ViewImpl
 
 // ================================================================================================

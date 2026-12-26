@@ -1,49 +1,282 @@
 #include <Editor/Notefield.h>
 
-#include <math.h>
-#include <stdint.h>
-#include <format>
-
 #include <Core/Draw.h>
 #include <Core/Gui.h>
-#include <Core/Reference.h>
-#include <vector>
-#include <Core/Utils.h>
-#include <Core/StringUtils.h>
-#include <Core/QuadBatch.h>
-#include <Core/Xmr.h>
+#include <Core/GuiDraw.h>
 #include <Core/ImageLoader.h>
+#include <Core/QuadBatch.h>
+#include <Core/Reference.h>
+#include <Core/StringUtils.h>
 #include <Core/Text.h>
+#include <Core/Utils.h>
+#include <Core/Xmr.h>
 
-#include <System/System.h>
-#include <System/File.h>
+#include <Dialogs/Dialog.h>
 
-#include <Simfile/TimingData.h>
-#include <Simfile/SegmentGroup.h>
-
-#include <Managers/MetadataMan.h>
-#include <Managers/NoteskinMan.h>
-#include <Managers/StyleMan.h>
-#include <Managers/TempoMan.h>
-#include <Managers/SimfileMan.h>
-
-#include <Editor/Music.h>
-#include <Editor/Selection.h>
-#include <Editor/Editing.h>
+#include <Editor/Action.h>
 #include <Editor/Common.h>
-#include <Editor/NotefieldPreview.h>
-#include <Editor/TextOverlay.h>
-#include <Editor/View.h>
+#include <Editor/Editing.h>
 #include <Editor/Editor.h>
 #include <Editor/Menubar.h>
-#include <Editor/Action.h>
-#include <Editor/Waveform.h>
+#include <Editor/Music.h>
+#include <Editor/NotefieldPreview.h>
+#include <Editor/Selection.h>
 #include <Editor/TempoBoxes.h>
+#include <Editor/TextOverlay.h>
+#include <Editor/View.h>
+#include <Editor/Waveform.h>
+
+#include <Managers/ChartMan.h>
+#include <Managers/MetadataMan.h>
+#include <Managers/NoteskinMan.h>
+#include <Managers/SectionMan.h>
+#include <Managers/SimfileMan.h>
+#include <Managers/StyleMan.h>
+#include <Managers/TempoMan.h>
+
+#include <Simfile/SegmentGroup.h>
+#include <Simfile/TimingData.h>
+
+#include <System/File.h>
+#include <System/System.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace Vortex {
 
+// ================================================================================================
+// Shared hold-body drawing helpers.
+
+void DrawHoldBody(QuadBatchT* batch, BatchSprite& body, int x, int y1, int y2) {
+    if (body.height == 0) {
+        int len = y2 - y1;
+        int absLen = std::abs(len);
+        int dir = (len < 0) ? -1 : 1;
+        const int tileH = 64;
+        for (int i = 0; i < absLen; i += tileH) {
+            int chunk = std::min(tileH, absLen - i);
+            int startY = y1 + (i * dir);
+            body.draw(batch, x, startY, startY + (chunk * dir));
+        }
+    } else {
+        body.draw(batch, x, y1, y2);
+    }
+}
+
+void DrawHoldBody(QuadBatchTC* batch, BatchSprite& body, int x, int y1, int y2,
+                  uint8_t alpha) {
+    if (body.height == 0) {
+        int len = y2 - y1;
+        int absLen = std::abs(len);
+        int dir = (len < 0) ? -1 : 1;
+        const int tileH = 64;
+        for (int i = 0; i < absLen; i += tileH) {
+            int chunk = std::min(tileH, absLen - i);
+            int startY = y1 + (i * dir);
+            body.draw(batch, x, startY, startY + (chunk * dir), alpha);
+        }
+    } else {
+        body.draw(batch, x, y1, y2, alpha);
+    }
+}
+
 namespace {
+
+// ================================================================================================
+// Section helpers.
+
+struct SecBtns {
+    recti r[8];
+    int action[8];
+    int glyph[8];
+    bool onLeft[8];
+    int n = 0;
+};
+
+static void GetSectionLayoutBounds(int& outFieldX, int& outFieldW,
+                                   int& outLabelH) {
+    auto nf = gView->getNotefieldCoords();
+    const int pad = gSystem->applyScaleFactor(6);
+    outFieldX = nf.xl - pad;
+    outFieldW = (nf.xr - nf.xl) + pad * 2;
+    outLabelH = gSystem->applyScaleFactor(18);
+}
+
+static const Section* FindStickySection(
+    const std::vector<const Section*>& secs, int viewTop, int labelH,
+    int* outY) {
+    const Section* stickySec = nullptr;
+    int stickyY = viewTop;
+    for (const Section* s : secs) {
+        auto ar = SectionActiveRange(*s);
+        int yStart = gView->rowToY(ar.first);
+        int yEnd = gView->rowToY(ar.first + ar.second);
+        int yMin = std::min(yStart, yEnd);
+        int yMax = std::max(yStart, yEnd);
+        if (yMin < viewTop && yMax > viewTop) {
+            if (!stickySec || s->order > stickySec->order) {
+                stickySec = s;
+                stickyY = std::min(viewTop, yMax - labelH);
+            }
+        }
+    }
+    if (outY) *outY = stickyY;
+    return stickySec;
+}
+
+static void SectionButtonRects(const Section& s, int fieldX, int fieldW, int y0,
+                               int labelH, bool shiftHeld, SecBtns* out) {
+    int iconW = gSystem->applyScaleFactor(18);
+    int pad = gSystem->applyScaleFactor(4);
+    out->n = 0;
+    int rightCount =
+        (s.isBase ? 0 : 5 + (s.hasAlt ? 1 : 0)) + (shiftHeld ? 1 : 0);
+    int leftX = fieldX + pad;
+    int x = fieldX + fieldW - pad - rightCount * iconW;
+    auto push = [&](int action, int glyph, bool left) {
+        int i = out->n++;
+        out->action[i] = action;
+        out->glyph[i] = glyph;
+        out->onLeft[i] = left;
+        if (left) {
+            out->r[i] = {leftX, y0, iconW, labelH};
+            leftX += iconW;
+        } else {
+            out->r[i] = {x, y0, iconW, labelH};
+            x += iconW;
+        }
+    };
+    if (s.isBase) {
+        push(0, SEC_GLYPH_BASE, true);
+    } else {
+        push(0, SEC_GLYPH_MIRROR_H, false);
+        push(1, SEC_GLYPH_MIRROR_V, false);
+        push(2,
+             s.mods.shiftSteps < 0 ? SEC_GLYPH_SHIFT_DOWN : SEC_GLYPH_SHIFT_UP,
+             false);
+        push(3, SEC_GLYPH_CROP_START, false);
+        push(4, SEC_GLYPH_CROP_END, false);
+        if (s.hasAlt) {
+            push(5, shiftHeld ? SEC_GLYPH_REFRESH : SEC_GLYPH_MODIFIED, false);
+        }
+    }
+    if (shiftHeld) push(6, -1, false);
+}
+
+static void OpenSectionsAndSelect(int id, const char* field) {
+    gEditor->openDialog(DIALOG_SECTIONS);
+    std::string focus = std::to_string(id) + ":" + (field ? field : "");
+    gEditor->setDialogFocus(DIALOG_SECTIONS, focus.c_str());
+}
+
+static void DoSectionButton(const Section& s, int action) {
+    if (action == 6) {
+        if (s.id == -1) {
+            gSectionMan->previewCancel();
+        } else {
+            gSectionMan->deleteSection(s.id);
+        }
+        return;
+    }
+    if (s.isBase) {
+        OpenSectionsAndSelect(s.id, "");
+        return;
+    }
+    switch (action) {
+        case 0: {
+            SectionMods m = s.mods;
+            m.mirrorH = !m.mirrorH;
+            if (s.id == -1) {
+                gSectionMan->previewUpdateCopy(-1, m);
+            } else {
+                gSectionMan->modifyCopy(s.id, m);
+            }
+            break;
+        }
+        case 1: {
+            SectionMods m = s.mods;
+            m.mirrorV = !m.mirrorV;
+            if (s.id == -1) {
+                gSectionMan->previewUpdateCopy(-1, m);
+            } else {
+                gSectionMan->modifyCopy(s.id, m);
+            }
+            break;
+        }
+        case 2:
+            OpenSectionsAndSelect(s.id, "shift");
+            break;
+        case 3:
+            OpenSectionsAndSelect(s.id, "cropStart");
+            break;
+        case 4:
+            OpenSectionsAndSelect(s.id, "cropEnd");
+            break;
+        case 5: {
+            auto transformAltNote = [&](const Note& src, Note* out) -> bool {
+                return gSectionMan->transformNoteForCopy(s.id, src, out);
+            };
+
+            bool sh = (gSystem->getKeyFlags() & Keyflag::SHIFT) != 0;
+            if (sh) {
+                NoteList selected;
+                gSelection->getSelectedNotes(selected);
+                if (selected.empty()) {
+                    gSectionMan->revertAllAlts(s.id);
+                    HudInfo("Reverted all alternate changes.");
+                } else {
+                    auto ar = SectionActiveRange(s);
+                    int minR = ar.first;
+                    int maxR = ar.first + ar.second;
+                    std::vector<Note> inRange;
+                    for (const Note& n : selected) {
+                        int r = static_cast<int>(n.row);
+                        if (r >= minR && r < maxR) inRange.push_back(n);
+                    }
+                    if (!inRange.empty()) {
+                        gSectionMan->revertAltsForNotes(s.id, inRange);
+                        HudInfo("Reverted alternate changes for selection.");
+                    } else {
+                        HudInfo("Selection has no alternate notes here.");
+                    }
+                }
+            } else {
+                NoteList altNotes;
+                for (const auto& ap : s.alt) {
+                    if (!ap.isAdd) continue;
+                    Note n;
+                    if (!transformAltNote(ap.note, &n)) continue;
+                    altNotes.append(n);
+                }
+                if (!altNotes.empty()) {
+                    gNotes->select(SELECT_SET, altNotes.begin(),
+                                   altNotes.size(), true);
+                    HudInfo("Selected %i alternate note(s).",
+                            altNotes.size());
+                } else {
+                    HudInfo("No alternate notes in this section.");
+                }
+            }
+            break;
+        }
+    }
+}
+
+static void GatherSectionsWithPreview(std::vector<const Section*>& out) {
+    out.clear();
+    if (!gSectionMan) return;
+    for (const Section& s : gSectionMan->getSections()) out.push_back(&s);
+    if (gSectionMan->isPreviewing()) {
+        if (const Section* p = gSectionMan->getPreviewCopy()) out.push_back(p);
+    }
+}
+
+// ================================================================================================
+// Misc helpers.
 
 static int RoundUp(int value, int multiple) {
     return ((value + multiple - 1) / multiple) * multiple;
@@ -72,6 +305,7 @@ struct DrawPosHelper {
     inline int get(int row, double time) const {
         return getFunc(this, row, time);
     }
+
     static int RowBasedAdvance(DrawPosHelper* dp, int row) {
         return static_cast<int>(dp->baseY +
                                 dp->deltaY * static_cast<double>(row));
@@ -116,6 +350,7 @@ struct NotefieldImpl : public Notefield {
     uint32_t mySongBgColor;
     int myBgBrightness;
     int myScale;
+    int myShiftDragSectionId = -1;
 
     int myColX[SIM_MAX_COLUMNS], myCX, myX, myY, myW;
     double myFirstVisibleTor, myLastVisibleTor;
@@ -261,11 +496,195 @@ struct NotefieldImpl : public Notefield {
 
     int getBgAlpha() override { return myBgBrightness; }
 
-    // ================================================================================================
+    // ============================================================================================
+    // NotefieldImpl :: section hit-testing.
+
+    bool getSectionCropEdgeAt(int x, int y, int* outSectionId,
+                              bool* outStart) override {
+        if (!gSectionMan || gChart->isClosed() || !gNotes) return false;
+        auto nf = gView->getNotefieldCoords();
+        const int hx0 = nf.xl - gSystem->applyScaleFactor(16);
+        const int hx1 = nf.xl;
+        const int hxR0 = nf.xr;
+        const int hxR1 = nf.xr + gSystem->applyScaleFactor(16);
+        if (x < hx0 || x > hxR1) return false;
+
+        const bool inHandleX =
+            (x >= hx0 && x <= hx1) || (x >= hxR0 && x <= hxR1);
+
+        auto noteBlocks = [&](int row) {
+            if (inHandleX) return false;
+            int numCols = gStyle ? gStyle->getNumCols() : 0;
+            if (numCols <= 0) return false;
+            int best = 0, bestD = INT_MAX;
+            for (int c = 0; c < numCols; ++c) {
+                int d = std::abs(x - gView->columnToX(c));
+                if (d < bestD) { bestD = d; best = c; }
+            }
+            int spacing = (numCols > 1)
+                              ? std::abs(gView->columnToX(1) -
+                                         gView->columnToX(0))
+                              : gSystem->applyScaleFactor(
+                                    gView->applyZoom(64));
+            int halfGlyph =
+                std::max(6, spacing / 2 - gSystem->applyScaleFactor(4));
+            if (bestD > halfGlyph) return false;
+            return gNotes->getNoteIntersecting(row, best) != nullptr;
+        };
+
+        const int edgeSize = gSystem->applyScaleFactor(8);
+
+        auto test = [&](const Section& s, int id) -> bool {
+            auto ar = SectionActiveRange(s);
+            int yStart = gView->rowToY(ar.first);
+            int yEnd = gView->rowToY(ar.first + ar.second);
+            if (yStart > yEnd) std::swap(yStart, yEnd);
+
+            // Top edge band: strictly inside the section, starting at yStart.
+            // Base sections can now be dragged from the top too.
+            if (y >= yStart && y <= yStart + edgeSize &&
+                !noteBlocks(ar.first)) {
+                *outSectionId = id;
+                *outStart = true;
+                return true;
+            }
+            // Bottom edge band: strictly inside, exclusive of the boundary row.
+            if (y >= yEnd - edgeSize && y < yEnd &&
+                !noteBlocks(ar.first + ar.second)) {
+                *outSectionId = id;
+                *outStart = false;
+                return true;
+            }
+            return false;
+        };
+
+        if (gSectionMan->isPreviewing()) {
+            const Section* p = gSectionMan->getPreviewCopy();
+            if (p && test(*p, -1)) return true;
+        }
+
+        std::vector<const Section*> secs;
+        for (const Section& s : gSectionMan->getSections()) secs.push_back(&s);
+        std::sort(secs.begin(), secs.end(),
+                  [](const Section* a, const Section* b) {
+                      return a->order > b->order;
+                  });
+        for (const Section* s : secs) {
+            if (test(*s, s->id)) return true;
+        }
+        return false;
+    }
+
+    bool clickSectionButton(int x, int y) override {
+        if (!gSectionMan || gChart->isClosed()) return false;
+        int fieldX = 0, fieldW = 0, labelH = 0;
+        GetSectionLayoutBounds(fieldX, fieldW, labelH);
+        
+        const recti viewRect = gView->getRect();
+        const int viewTop = viewRect.y;
+        const int viewBottom = viewTop + gView->getHeight();
+        
+        std::vector<const Section*> secs;
+        for (const Section& s : gSectionMan->getSections()) secs.push_back(&s);
+
+        GatherSectionsWithPreview(secs);
+        bool shiftHeld = (gSystem->getKeyFlags() & Keyflag::SHIFT) != 0;
+        
+        int stickyY = viewTop;
+        const Section* stickySec =
+            FindStickySection(secs, viewTop, labelH, &stickyY);
+
+        std::sort(secs.begin(), secs.end(),
+                  [](const Section* a, const Section* b) {
+                      return a->order > b->order;
+                  });
+        for (const Section* s : secs) {
+            if (s == stickySec) continue;
+            auto ar = SectionActiveRange(*s);
+            int yMin = std::min(gView->rowToY(ar.first),
+                                gView->rowToY(ar.first + ar.second));
+            if (yMin < viewTop || yMin >= viewBottom) continue;
+            SecBtns b;
+            SectionButtonRects(*s, fieldX, fieldW, yMin, labelH, shiftHeld, &b);
+            for (int i = 0; i < b.n; ++i) {
+                if (IsInside(b.r[i], x, y)) {
+                    if (b.action[i] == 2) continue; // let View start shift drag
+                    DoSectionButton(*s, b.action[i]);
+                    return true;
+                }
+            }
+        }
+
+        if (stickySec) {
+            SecBtns b;
+            SectionButtonRects(*stickySec, fieldX, fieldW, stickyY, labelH, shiftHeld, &b);
+            for (int i = 0; i < b.n; ++i) {
+                if (IsInside(b.r[i], x, y)) {
+                    if (b.action[i] == 2) continue;
+                    DoSectionButton(*stickySec, b.action[i]);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool getSectionShiftButtonAt(int x, int y, int* outSectionId) override {
+        if (!gSectionMan || gChart->isClosed()) return false;
+        int fieldX = 0, fieldW = 0, labelH = 0;
+        GetSectionLayoutBounds(fieldX, fieldW, labelH);
+   
+        const recti viewRect = gView->getRect();
+        const int viewTop = viewRect.y;
+        const int viewBottom = viewTop + gView->getHeight();
+   
+        std::vector<const Section*> secs;
+        for (const Section& s : gSectionMan->getSections()) secs.push_back(&s);
+
+        GatherSectionsWithPreview(secs);
+        bool shiftHeld = (gSystem->getKeyFlags() & Keyflag::SHIFT) != 0;
+   
+        int stickyY = viewTop;
+        const Section* stickySec =
+            FindStickySection(secs, viewTop, labelH, &stickyY);
+   
+        std::sort(secs.begin(), secs.end(),
+                  [](const Section* a, const Section* b) {
+                      return a->order > b->order;
+                  });
+        auto testSec = [&](const Section* s, int labelY) -> bool {
+            if (s->isBase) return false;
+            SecBtns b;
+            SectionButtonRects(*s, fieldX, fieldW, labelY, labelH, shiftHeld, &b);
+            for (int i = 0; i < b.n; ++i) {
+                if (b.action[i] == 2 && IsInside(b.r[i], x, y)) {
+                    if (outSectionId) *outSectionId = s->id;
+                    return true;
+                }
+            }
+            return false;
+        };
+   
+        for (const Section* s : secs) {
+            if (s == stickySec) continue;
+            auto ar = SectionActiveRange(*s);
+            int yMin = std::min(gView->rowToY(ar.first),
+                                gView->rowToY(ar.first + ar.second));
+            if (yMin < viewTop || yMin >= viewBottom) continue;
+            if (testSec(s, yMin)) return true;
+        }
+        if (stickySec && testSec(stickySec, stickyY)) return true;
+        return false;
+    }
+   
+    void setActiveShiftDrag(int sectionId) override {
+        myShiftDragSectionId = sectionId;
+    }
+
+    // ============================================================================================
     // NotefieldImpl :: drawing routines.
 
     void draw() override {
-        int cx = CenterX(gView->getRect());
         myScale = gSystem->applyScaleFactor(gView->getNoteScale());
         bool drawWaveform = myShowWaveform && gView->isTimeBased();
 
@@ -304,7 +723,6 @@ struct NotefieldImpl : public Notefield {
             std::swap(myFirstVisibleTor, myLastVisibleTor);
         }
 
-        // Draw stuff.
         drawBackground();
 
         gNotefieldPreview->draw();
@@ -314,11 +732,23 @@ struct NotefieldImpl : public Notefield {
         if (gTempoBoxes->hasShowBoxes()) drawStopsAndWarps();
 
         drawReceptors();
+        if (gChart->isOpen() && gSectionMan) {
+            drawSections();
+            const Section* preview = gSectionMan->getPreviewCopy();
+            if (preview) drawPreviewSection(*preview);
+        }
         drawSnapDiamonds();
 
         if (gChart->isOpen()) {
-            if (myShowNotes) drawNotes();
+            if (myShowNotes) {
+                drawNotes();
+                if (gSectionMan && gSectionMan->isPreviewing()) {
+                    drawPreviewNotes();
+                }
+            }
             if (!gMusic->isPaused()) drawReceptorGlow();
+            if (myShowCandleLabels || myShowCandleNotes) drawCandles();
+            if (myShowFacing) drawFacingIndicator();
         }
 
         if (myShowSongPreview) drawSongPreviewArea();
@@ -376,15 +806,12 @@ struct NotefieldImpl : public Notefield {
         Renderer::bindShader(Renderer::SH_COLOR);
 
         bool zoomedIn = (gView->getZoomLevel() >= 4);
-        int viewH = gView->getHeight();
 
-        // We keep track of the measure labels to render them afterwards.
         struct MeasureLabel {
             int measure, y;
         };
         std::vector<MeasureLabel> labels;
 
-        // Determine the first row and last row that should show beat lines.
         int drawBeginRow = std::max(0, gView->offsetToRow(myFirstVisibleTor));
         int drawEndRow = std::min(gView->offsetToRow(myLastVisibleTor),
                                   gSimfile->getEndRow()) +
@@ -393,14 +820,11 @@ struct NotefieldImpl : public Notefield {
         auto& sigs = gTempo->getTimingData().sigs;
         auto it = sigs.begin(), end = sigs.end();
 
-        // Skip over time signatures that are not drawn.
         auto next = it + 1;
         while (next != end && next->row <= drawBeginRow) {
             it = next, ++next;
         }
 
-        // Skip over measures at the start of the time signature that are not
-        // drawn.
         int measure = it->measure, row = it->row;
         if (drawBeginRow > row + it->rowsPerMeasure) {
             int skip = (drawBeginRow - it->row - it->rowsPerMeasure) /
@@ -409,7 +833,6 @@ struct NotefieldImpl : public Notefield {
             row += skip * it->rowsPerMeasure;
         }
 
-        // Start drawing measures and beat lines.
         auto batch = Renderer::batchC();
         uint32_t halfColor = ToColor32({1, 1, 1, 0.5f});
         uint32_t fullColor = myShowBeatLinesColor || myVisualSyncBeatlines
@@ -418,7 +841,7 @@ struct NotefieldImpl : public Notefield {
 
         double snapStep =
             myShowBeatLinesSnap ||
-                    myVisualSyncBeatlines && gView->getSnapType() > ST_4TH
+                    (myVisualSyncBeatlines && gView->getSnapType() > ST_4TH)
                 ? 192.0f / gView->getSnapQuant()
                 : ROWS_PER_BEAT;
 
@@ -427,12 +850,10 @@ struct NotefieldImpl : public Notefield {
             int endRow = drawEndRow;
             if (next != end) endRow = std::min(endRow, next->row);
             while (row < endRow) {
-                // Measure line and measure label.
                 int y = drawPos.advance(row);
                 Draw::fill(&batch, {myX, y, myW, 1}, fullColor);
                 labels.emplace_back(measure, y);
 
-                // Beat lines.
                 if (zoomedIn) {
                     double beatRow = row + snapStep;
                     int measureEnd = row + it->rowsPerMeasure;
@@ -459,7 +880,6 @@ struct NotefieldImpl : public Notefield {
             ++next;
         }
 
-        // Draw Hovered Row
         if (myShowBeatLinesHover || myVisualSyncBeatlines) {
             int hoverRow = gView->getHoveredRow();
             if (hoverRow >= 0) {
@@ -474,7 +894,6 @@ struct NotefieldImpl : public Notefield {
 
         batch.flush();
 
-        // Draw the measure labels.
         TextStyle textStyle;
         int dist = gView->applyZoom(10) + 2;
         if (!zoomedIn) textStyle.fontSize = 9;
@@ -485,7 +904,7 @@ struct NotefieldImpl : public Notefield {
         }
     }
 
-    // ================================================================================================
+    // ============================================================================================
     // NotefieldImpl :: segments.
 
     bool validSegmentRegion(int& t, int& b, int viewTop, int viewBtm) {
@@ -548,7 +967,6 @@ struct NotefieldImpl : public Notefield {
 
     void drawReceptors() {
         const int cols = gStyle->getNumCols();
-        SnapType snapType = gView->getSnapType();
 
         if (gChart->isOpen()) {
             auto noteskin = gNoteskin->get();
@@ -557,13 +975,11 @@ struct NotefieldImpl : public Notefield {
             Renderer::bindShader(Renderer::SH_TEXTURE);
             Renderer::bindTexture(noteskin->recepTex.handle());
 
-            // Calculate the beat pulse value for the receptors.
             double beat = gTempo->timeToBeat(gView->getCursorTime());
             float beatfrac = static_cast<float>(beat - floor(beat));
             uint8_t beatpulse = static_cast<uint8_t>(
                 std::clamp(static_cast<int>((2 - beatfrac * 4) * 255), 0, 255));
 
-            // Draw the receptors.
             auto batch = Renderer::batchTC();
             for (int c = 0; c < cols; ++c) {
                 noteskin->recepOff[c].draw(&batch, myColX[c], myY,
@@ -572,7 +988,6 @@ struct NotefieldImpl : public Notefield {
             }
             batch.flush();
         } else {
-            // No receptor to draw, draw a line instead.
             auto c = gView->getReceptorCoords();
             Draw::fill({c.xl, c.y, c.xr - c.xl, 1}, Colors::white);
         }
@@ -582,7 +997,6 @@ struct NotefieldImpl : public Notefield {
         if (gChart->isClosed()) return;
 
         auto noteskin = gNoteskin->get();
-        auto notes = gNotes->begin();
         const int numCols = gStyle->getNumCols();
         double time = gView->getCursorTime();
         auto prevNotes = gNotes->getNotesBeforeTime(time);
@@ -591,8 +1005,6 @@ struct NotefieldImpl : public Notefield {
         Renderer::bindShader(Renderer::SH_TEXTURE);
         Renderer::bindTexture(noteskin->glowTex.handle());
 
-        // Draw the receptor glow based on the time elapsed since the previous
-        // note.
         auto batch = Renderer::batchTC();
         for (int c = 0; c < numCols; ++c) {
             auto note = prevNotes[c];
@@ -618,7 +1030,6 @@ struct NotefieldImpl : public Notefield {
         Renderer::bindShader(Renderer::SH_TEXTURE);
         Renderer::bindTexture(mySnapIconsTex.handle());
 
-        // Row snap diamonds.
         auto batch = Renderer::batchT();
         for (int i = 0; i < 2; ++i) {
             int vx = x[i] + gView->applyZoom(i * 40 - 20);
@@ -626,7 +1037,6 @@ struct NotefieldImpl : public Notefield {
         }
         batch.flush();
 
-        // Snap quantization
         if (gView->getSnapType() != ST_NONE) {
             TextStyle textStyle;
             textStyle.fontSize = gView->getZoomLevel() >= 4 ? 11 : 9;
@@ -657,8 +1067,6 @@ struct NotefieldImpl : public Notefield {
 
         int targetY = gView->getNotefieldCoords().y;
 
-        // Render arrows/holds/mines interleaved, so the z-order is correct.
-        bool hasLabels = false;
         auto batch = Renderer::batchT();
         DrawPosHelper drawPos;
         for (auto& note : *gNotes) {
@@ -672,7 +1080,6 @@ struct NotefieldImpl : public Notefield {
                 continue;
             }
 
-            // Don't show notes off the screen
             if (std::max(y, by) < -32 || std::min(y, by) > maxY) continue;
 
             int rowtype = ToRowType(note.row);
@@ -799,6 +1206,332 @@ struct NotefieldImpl : public Notefield {
         }
         batch.flush();
     }
+
+    // ============================================================================================
+    // NotefieldImpl :: sections.
+
+    void drawSectionHandle(int x, int y, uint32_t color, bool isTop,
+                           bool rightSide = false) {
+        const int t = std::max(2, gSystem->applyScaleFactor(2));
+        const int l = gSystem->applyScaleFactor(6);
+        if (rightSide) {
+            if (isTop) {
+                Draw::fill({x - l, y, l, t}, color);
+                Draw::fill({x - t, y, t, l}, color);
+            } else {
+                Draw::fill({x - l, y - t, l, t}, color);
+                Draw::fill({x - t, y - l, t, l}, color);
+            }
+        } else {
+            if (isTop) {
+                Draw::fill({x, y, l, t}, color);
+                Draw::fill({x, y, t, l}, color);
+            } else {
+                Draw::fill({x, y - t, l, t}, color);
+                Draw::fill({x, y - l, t, l}, color);
+            }
+        }
+    }
+
+    void drawSectionLabel(const Section& s, int fieldX, int y, int labelH,
+                          int fieldW) {
+        Draw::fill({fieldX, y, fieldW, labelH}, Color32a(s.color, 40));
+        bool shiftHeld = (gSystem->getKeyFlags() & Keyflag::SHIFT) != 0;
+        SecBtns b;
+        SectionButtonRects(s, fieldX, fieldW, y, labelH, shiftHeld, &b);
+
+        int pad = gSystem->applyScaleFactor(6);
+        int titleX = fieldX + pad;
+        int rightLimit = fieldX + fieldW - pad;
+        for (int i = 0; i < b.n; ++i) {
+            if (b.onLeft[i]) {
+                titleX = std::max(titleX, b.r[i].x + b.r[i].w + pad / 2);
+            } else {
+                rightLimit = std::min(rightLimit, b.r[i].x - pad);
+            }
+        }
+        int titleW = std::max(4, rightLimit - titleX);
+
+        std::string title = gSectionMan->getDisplayName(s.id);
+        TextStyle ts;
+        ts.textColor = Colors::white;
+        ts.textFlags = Text::ELLIPSES;
+        Text::arrange(Text::ML, ts, titleW, title.c_str());
+        Text::draw(recti{titleX, y, titleW, labelH});
+
+        vec2i mpos = gSystem->getMousePos();
+        for (int i = 0; i < b.n; ++i) {
+            bool isDelete = (b.action[i] == 6);
+            bool active = !isDelete &&
+                          ((b.action[i] == 0 && s.isBase) ||
+                           (b.action[i] == 0 && s.mods.mirrorH) ||
+                           (b.action[i] == 1 && s.mods.mirrorV) ||
+                           (b.action[i] == 2 && s.mods.shiftSteps != 0) ||
+                           (b.action[i] == 3 && s.mods.cropStart > 0) ||
+                           (b.action[i] == 4 && s.mods.cropLength >= 0) ||
+                           (b.action[i] == 5));
+            bool draggingShift =
+                (b.action[i] == 2 && myShiftDragSectionId == s.id);
+            bool hovered = IsInside(b.r[i], mpos.x, mpos.y) || draggingShift;
+
+            if (isDelete) {
+                if (hovered) {
+                    Draw::fill(b.r[i], RGBAtoColor32(220, 60, 60, 120));
+                    Draw::outline(b.r[i], RGBAtoColor32(255, 130, 130, 200));
+                    gSystem->setCursor(Cursor::HAND);
+                }
+                int crossSz = gSystem->applyScaleFactor(8);
+                int cx = b.r[i].x + (b.r[i].w - crossSz) / 2;
+                int cy = b.r[i].y + (b.r[i].h - crossSz) / 2;
+                uint32_t col = hovered ? RGBAtoColor32(255, 160, 160, 255)
+                                       : Color32a(Colors::white, 190);
+                Draw::sprite(GuiDraw::getIcons().cross,
+                             {cx, cy, crossSz, crossSz}, col);
+                continue;
+            }
+
+            TextStyle gs;
+            gs.textFlags = Text::MARKUP;
+            if (!active && !draggingShift) {
+                gs.textColor =
+                    hovered ? Colors::white : Color32a(Colors::white, 45);
+                gs.shadowColor = Colors::blank;
+            } else {
+                Draw::fill(b.r[i], Color32a(Colors::white, 40));
+                gs.textColor = Colors::white;
+            }
+            if (hovered) {
+                Draw::fill(b.r[i], Color32a(Colors::white, 30));
+                Draw::outline(b.r[i], Color32a(Colors::white, 30));
+                gSystem->setCursor(draggingShift ? Cursor::SIZE_NS
+                                                 : Cursor::HAND);
+            }
+
+            Text::arrange(Text::MC, gs, SectionGlyphTag(b.glyph[i]).c_str());
+            Text::draw(vec2i{b.r[i].x + b.r[i].w / 2, b.r[i].y + b.r[i].h / 2});
+
+            if (draggingShift) {
+                int shown = -s.mods.shiftSteps;
+                std::string label = (shown > 0 ? "+" : "") + std::to_string(shown);
+                TextStyle vs;
+                vs.textColor = Colors::white;
+                vs.fontSize = 11;
+                Text::arrange(Text::BC, vs, label.c_str());
+                vec2i sz = Text::getSize();
+                int bx = b.r[i].x + b.r[i].w / 2 - (sz.x + 8) / 2;
+                int by = b.r[i].y - sz.y - 6;
+                if (by < 0) by = b.r[i].y + b.r[i].h + 2;
+                Draw::fill({bx, by, sz.x + 8, sz.y + 4}, Color32(0, 210));
+                Draw::outline({bx, by, sz.x + 8, sz.y + 4},
+                              Color32a(Colors::white, 160));
+                Text::draw(vec2i{bx + (sz.x + 8) / 2, by + sz.y + 2});
+            }
+        }
+    }
+
+    void drawPreviewSection(const Section& s) {
+        auto nf = gView->getNotefieldCoords();
+        const recti viewRect = gView->getRect();
+        const int viewTop = viewRect.y;
+        const int viewBottom = viewTop + gView->getHeight();
+        int fieldX = 0, fieldW = 0, labelH = 0;
+        GetSectionLayoutBounds(fieldX, fieldW, labelH);
+        const int borderW = gSystem->applyScaleFactor(2);
+
+        auto ar = SectionActiveRange(s);
+        int yStart = gView->rowToY(ar.first);
+        int yEnd = gView->rowToY(ar.first + ar.second);
+        int yMin = std::min(yStart, yEnd);
+        int yMax = std::max(yStart, yEnd);
+        int yTop = std::max(yMin, viewTop);
+        int yBot = std::min(yMax, viewBottom);
+        if (yTop >= yBot) return;
+
+        uint32_t border = Colors::white;
+        Draw::fill({fieldX, yTop, fieldW, yBot - yTop}, Color32a(s.color, 26));
+
+        bool startIsTop = (yStart <= yEnd);
+        if (yStart >= viewTop && yStart < viewBottom) {
+            int lineY = startIsTop ? yStart : (yStart - borderW);
+            Draw::fill({fieldX, lineY, fieldW, borderW}, border);
+        }
+        if (yEnd >= viewTop && yEnd < viewBottom) {
+            int lineY = startIsTop ? (yEnd - borderW) : yEnd;
+            Draw::fill({fieldX, lineY, fieldW, borderW}, border);
+        }
+
+        int handleX = nf.xl - gSystem->applyScaleFactor(8);
+        int handleXR = nf.xr + gSystem->applyScaleFactor(8);
+        if (yStart >= viewTop && yStart < viewBottom) {
+            drawSectionHandle(handleX, yStart, border, startIsTop, false);
+            drawSectionHandle(handleXR, yStart, border, startIsTop, true);
+        }
+        if (yEnd >= viewTop && yEnd < viewBottom) {
+            drawSectionHandle(handleX, yEnd, border, !startIsTop, false);
+            drawSectionHandle(handleXR, yEnd, border, !startIsTop, true);
+        }
+    }
+
+    void drawPreviewNotes() {
+        if (!gSectionMan || !gSectionMan->isPreviewing()) return;
+        const NoteList& notes = gSectionMan->getPreviewNotes();
+        if (notes.empty()) return;
+
+        auto noteskin = gNoteskin->get();
+        if (!noteskin) return;
+
+        const int numCols = gStyle->getNumCols();
+        const int signedScale = gView->hasReverseScroll() ? -myScale : myScale;
+        const int maxY = gView->getHeight() + 32;
+        const uint8_t previewAlpha = 140;
+
+        Renderer::resetColor();
+        Renderer::bindShader(Renderer::SH_TEXTURE);
+        Renderer::bindTexture(noteskin->noteTex.handle());
+
+        auto batch = Renderer::batchTC();
+        DrawPosHelper drawPos;
+        TempoTimeTracker tracker(gTempo->getTimingData());
+        bool timeBased = gView->isTimeBased();
+
+        for (const Note& note : notes) {
+            int col = static_cast<int>(note.col);
+            if (col < 0 || col >= numCols) continue;
+
+            double noteTime = timeBased ? tracker.advance(note.row) : 0.0;
+            int y = drawPos.get(note.row, noteTime);
+            int by = y;
+            if (note.endrow > note.row) {
+                double endTime =
+                    timeBased ? tracker.lookAhead(note.endrow) : 0.0;
+                by = drawPos.get(note.endrow, endTime);
+            }
+
+            if (std::max(y, by) < -32 || std::min(y, by) > maxY) continue;
+
+            int rowtype = ToRowType(note.row);
+            int x = myColX[col];
+
+            if (note.endrow > note.row) {
+                int index = (note.type == NOTE_ROLL) * numCols + col;
+                auto& body = noteskin->holdBody[index];
+                auto& tail = noteskin->holdTail[index];
+
+                int bodyY = noteskin->holdY[index] * signedScale / 256;
+                int tailH = tail.height * signedScale / 512;
+
+                DrawHoldBody(&batch, body, x, y + bodyY, by + bodyY,
+                             previewAlpha);
+                tail.draw(&batch, x, by - tailH, by + tailH, previewAlpha);
+            }
+
+            switch (note.type) {
+                case NOTE_STEP_OR_HOLD:
+                case NOTE_ROLL:
+                case NOTE_LIFT:
+                case NOTE_FAKE: {
+                    int index =
+                        (static_cast<int>(note.player) * numCols + col) *
+                            NUM_ROW_TYPES +
+                        rowtype;
+                    noteskin->note[index].draw(&batch, x, y, previewAlpha);
+                    break;
+                }
+                case NOTE_MINE: {
+                    int index = static_cast<int>(note.player) * numCols + col;
+                    noteskin->mine[index].draw(&batch, x, y, previewAlpha);
+                    break;
+                }
+            }
+        }
+        batch.flush();
+    }
+
+    void drawSections() {
+        if (!gSectionMan || gChart->isClosed()) return;
+        const auto& secs = gSectionMan->getSections();
+        if (secs.empty()) return;
+
+        auto nf = gView->getNotefieldCoords();
+        const recti viewRect = gView->getRect();
+        const int viewTop = viewRect.y;
+        const int viewBottom = viewTop + gView->getHeight();
+
+        int fieldX = 0, fieldW = 0, labelH = 0;
+        GetSectionLayoutBounds(fieldX, fieldW, labelH);
+        const int borderW = gSystem->applyScaleFactor(2);
+        const int handleX = nf.xl - gSystem->applyScaleFactor(8);
+        const int handleXR = nf.xr + gSystem->applyScaleFactor(8);
+
+        std::vector<const Section*> sorted;
+        for (const Section& s : secs) sorted.push_back(&s);
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const Section* a, const Section* b) {
+                      return a->order < b->order;
+                  });
+
+        int hoverSecId = 0;
+        bool hoverStart = false;
+        vec2i mpos = gSystem->getMousePos();
+        bool hoverAny =
+            getSectionCropEdgeAt(mpos.x, mpos.y, &hoverSecId, &hoverStart);
+        if (hoverAny) gSystem->setCursor(Cursor::SIZE_NS);
+
+        for (const Section* s : sorted) {
+            auto ar = SectionActiveRange(*s);
+            int yStart = gView->rowToY(ar.first);
+            int yEnd = gView->rowToY(ar.first + ar.second);
+            int yMin = std::min(yStart, yEnd);
+            int yMax = std::max(yStart, yEnd);
+            int yTop = std::max(yMin, viewTop);
+            int yBot = std::min(yMax, viewBottom);
+            if (yTop >= yBot) continue;
+
+            Draw::fill({fieldX, yTop, fieldW, yBot - yTop},
+                       Color32a(s->color, 10));
+
+            uint32_t border = Color32a(s->color, 30);
+            uint32_t handleCol = Color32a(s->color, 100);
+            bool startIsTop = (yStart <= yEnd);
+
+            if (yStart >= viewTop && yStart < viewBottom) {
+                bool hov = hoverAny && hoverSecId == s->id && hoverStart;
+                uint32_t hc = hov ? Colors::white : handleCol;
+                int lineY = startIsTop ? yStart : (yStart - borderW);
+                Draw::fill({fieldX, lineY, fieldW, borderW},
+                           hov ? Color32a(Colors::white, 50) : border);
+                drawSectionHandle(handleX, yStart, hc, startIsTop, false);
+                drawSectionHandle(handleXR, yStart, hc, startIsTop, true);
+            }
+            if (yEnd >= viewTop && yEnd < viewBottom) {
+                bool hov = hoverAny && hoverSecId == s->id && !hoverStart;
+                uint32_t hc = hov ? Colors::white : handleCol;
+                int lineY = startIsTop ? (yEnd - borderW) : yEnd;
+                Draw::fill({fieldX, lineY, fieldW, borderW},
+                           hov ? Color32a(Colors::white, 50) : border);
+                drawSectionHandle(handleX, yEnd, hc, !startIsTop, false);
+                drawSectionHandle(handleXR, yEnd, hc, !startIsTop, true);
+            }
+        }
+
+        int stickyY = viewTop;
+        const Section* stickySec =
+            FindStickySection(sorted, viewTop, labelH, &stickyY);
+
+        if (stickySec) {
+            drawSectionLabel(*stickySec, fieldX, stickyY, labelH, fieldW);
+        }
+        for (const Section* s : sorted) {
+            if (s == stickySec) continue;
+            auto ar = SectionActiveRange(*s);
+            int yMin = std::min(gView->rowToY(ar.first),
+                                gView->rowToY(ar.first + ar.second));
+            if (yMin >= viewTop && yMin < viewBottom) {
+                drawSectionLabel(*s, fieldX, yMin, labelH, fieldW);
+            }
+        }
+    }
+
     // ============================================================================================
     // NotefieldImpl :: candles.
 
@@ -1015,8 +1748,9 @@ struct NotefieldImpl : public Notefield {
     }
 
     void drawGhostNote(const Note& n) override {
-        if (n.col < 0 || static_cast<int>(n.col) >= gStyle->getNumCols())
+        if (n.col < 0 || static_cast<int>(n.col) >= gStyle->getNumCols()) {
             return;
+        }
 
         auto noteskin = gNoteskin->get();
         int numCols = gStyle->getNumCols();
@@ -1024,7 +1758,6 @@ struct NotefieldImpl : public Notefield {
 
         const int signedScale = gView->hasReverseScroll() ? -myScale : myScale;
 
-        // Render ghost hold.
         Renderer::setColor(RGBAtoColor32(255, 255, 255, 192));
         Renderer::bindShader(Renderer::SH_TEXTURE);
         Renderer::bindTexture(noteskin->noteTex.handle());
@@ -1044,7 +1777,6 @@ struct NotefieldImpl : public Notefield {
             tail.draw(&batch, myColX[n.col], byi - tailH, byi + tailH);
         }
 
-        // Render ghost step.
         int index =
             ((n.player * numCols) + n.col) * NUM_ROW_TYPES + ToRowType(n.row);
         noteskin->note[index].draw(&batch, myColX[n.col], y);
@@ -1149,7 +1881,6 @@ struct NotefieldImpl : public Notefield {
                (myShowBeatLines && myShowBeatLinesColor &&
                 myShowBeatLinesHover && myShowBeatLinesSnap);
     }
-
 };  // NotefieldImpl
 
 // ================================================================================================

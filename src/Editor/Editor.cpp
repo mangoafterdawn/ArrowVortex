@@ -38,6 +38,7 @@
 #include <Managers/ChartMan.h>
 #include <Managers/NoteMan.h>
 #include <Managers/NoteskinMan.h>
+#include <Managers/SectionMan.h>
 
 #include <Dialogs/SongProperties.h>
 #include <Dialogs/ChartList.h>
@@ -55,6 +56,7 @@
 #include <Dialogs/CustomSnap.h>
 #include <Dialogs/PreviewSettings.h>
 #include <Dialogs/EditSegment.h>
+#include <Dialogs/Sections.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -101,7 +103,7 @@ struct DialogSegment {
 
 struct DialogFocus {
     int dialogId;
-    const char* name;
+    std::string name;
     bool requestFocus = false;
 };
 
@@ -256,6 +258,7 @@ struct EditorImpl : public Editor, public InputHandler {
         TempoMan::create();
         ChartMan::create();
         NotesMan::create();
+        SectionMan::create();
 
         // Create the editor components.
         Shortcuts::create();
@@ -328,6 +331,7 @@ struct EditorImpl : public Editor, public InputHandler {
         ChartMan::destroy();
         TempoMan::destroy();
         MetadataMan::destroy();
+        SectionMan::destroy();
         SimfileMan::destroy();
         NoteskinMan::destroy();
         StyleMan::destroy();
@@ -794,7 +798,7 @@ struct EditorImpl : public Editor, public InputHandler {
     void handleDialogFocus() {
         if (myDialogFocus.requestFocus) {
             auto dlg = myDialogs[myDialogFocus.dialogId].ptr;
-            if (dlg) dlg->setFocus(myDialogFocus.name);
+            if (dlg) dlg->setFocus(myDialogFocus.name.c_str());
             myDialogFocus.requestFocus = false;
         }
     }
@@ -847,6 +851,9 @@ struct EditorImpl : public Editor, public InputHandler {
                 break;
             case DIALOG_CHART_PROPERTIES:
                 dlg = new DialogChartProperties;
+                break;
+            case DIALOG_SECTIONS:
+                dlg = new DialogSections;
                 break;
             case DIALOG_DANCING_BOT:
                 dlg = new DialogDancingBot;
@@ -959,6 +966,7 @@ struct EditorImpl : public Editor, public InputHandler {
         gNotefield->onChanges(myChanges);
         gTempoBoxes->onChanges(myChanges);
         gWaveform->onChanges(myChanges);
+        if (gSectionMan) gSectionMan->onChanges(myChanges);
 
         for (auto dialog : myDialogs) {
             if (dialog.ptr) dialog.ptr->onChanges(myChanges);
@@ -1068,6 +1076,7 @@ struct EditorImpl : public Editor, public InputHandler {
         gSelection->handleInputs(events);
 
         gMusic->tick();
+        gChart->tick();
 
         if (gSimfile->isOpen()) {
             gMinimap->tick();

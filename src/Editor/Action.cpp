@@ -87,6 +87,10 @@ bool Action::perform(Type action) {
             gEditor->openDialog(DIALOG_CHART_PROPERTIES);
             break;
         }
+        case OPEN_DIALOG_SECTIONS: {
+            gEditor->openDialog(DIALOG_SECTIONS);
+            break;
+        }
         case OPEN_DIALOG_CHART_LIST: {
             gEditor->openDialog(DIALOG_CHART_LIST);
             break;

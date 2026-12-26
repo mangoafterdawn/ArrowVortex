@@ -21,6 +21,7 @@
 #include <Managers/SimfileMan.h>
 #include <Managers/StyleMan.h>
 #include <Managers/TempoMan.h>
+#include <Managers/SectionMan.h>
 
 #include <Simfile/Chart.h>
 #include <Simfile/Common.h>
@@ -684,6 +685,10 @@ struct NotesManImpl : public NotesMan {
         NoteEditResult result;
         myChart->notes.prepareEdit(edit, result, clearRegion);
 
+        if (gSectionMan && gSectionMan->handleUserNoteEdit(result)) {
+            return;
+        }
+
         auto& add = result.add;
         auto& rem = result.rem;
 
@@ -694,6 +699,25 @@ struct NotesManImpl : public NotesMan {
         } else if (add.size() + rem.size() > 0) {
             myQueueChangeNotes(result, desc);
         }
+    }
+
+    void applySilent(const NoteEdit& edit) override {
+        if (!myChart) return;
+        myChart->notes.remove(edit.rem);
+        myChart->notes.insert(edit.add);
+        myChart->notes.sanitize(myChart);
+        myUpdateNotes();
+        gEditor->reportChanges(VCM_NOTES_CHANGED);
+    }
+
+    void replaceAllNotes(const NoteList& notes) override {
+        if (!myChart) return;
+        myChart->notes = notes;
+        std::sort(myChart->notes.begin(), myChart->notes.end(),
+                  LessThanRowCol<Note, Note>);
+        myChart->notes.sanitize(myChart);
+        myUpdateNotes();
+        gEditor->reportChanges(VCM_NOTES_CHANGED);
     }
 
     void removeSelectedNotes() override {

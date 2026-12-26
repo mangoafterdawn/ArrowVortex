@@ -29,6 +29,7 @@ enum DialogId {
     DIALOG_CUSTOM_SNAP,
     DIALOG_PREVIEW_SETTINGS,
     DIALOG_EDIT_SEGMENT,
+    DIALOG_SECTIONS,
     NUM_DIALOG_IDS
 };
 
@@ -43,9 +44,9 @@ class EditorDialog : public GuiDialog {
 
     void setId(DialogId id);
     void setWidgetId(GuiWidget* widget, const char* name);
-    void setFocus(const char* name);
 
     virtual void onChanges(int changes) {}
+    virtual void setFocus(const char* name);
     virtual void loadSettings(const XmrNode& options) {}
     virtual void saveSettings(XmrNode& options) const {}
 

@@ -3,6 +3,7 @@
 #include <Editor/Clipboard.h>
 
 #include <Simfile/Notes.h>
+#include <Simfile/NoteList.h>
 
 namespace Vortex {
 
@@ -63,6 +64,12 @@ struct NotesMan {
                         const EditDescription* desc) = 0;
     virtual void removeSelectedNotes() = 0;
     virtual void insertRows(int row, int numRows, bool curChartOnly) = 0;
+
+    /// Applies an edit directly without adding a History entry.
+    virtual void applySilent(const NoteEdit& edit) = 0;
+
+    /// Replaces the entire chart note list without adding a History entry.
+    virtual void replaceAllNotes(const NoteList& notes) = 0;
 
     // Clipboard functions.
     virtual int minSelectionRow() const = 0;

@@ -42,6 +42,12 @@ struct Shortcut {
     bool isHeader;
 };
 
+static const int NUM_SECTION_ICONS = 9;
+static const char* sectionIconNames[NUM_SECTION_ICONS] = {
+    "crop start",        "crop end",        "shift up", "shift down",
+    "mirror horizontal", "mirror vertical", "modified", "base",
+    "refresh"};
+
 static const int NUM_ICONS = 20;
 
 static uint8_t supportLink[] = "https://discord.gg/GCNAyDmjqy";
@@ -87,6 +93,14 @@ struct TextOverlayImpl : public TextOverlay {
         for (int i = 0; i < NUM_ICONS; ++i) {
             Text::createGlyph(iconNames[i], icons[i], 0, tex_size / 4 - 1, 0,
                               tex_size, tex_size);
+        }
+        Texture sectionIcons[NUM_SECTION_ICONS];
+        Texture::createTiles("assets/icons text 2.png", 64, 64,
+                             NUM_SECTION_ICONS, sectionIcons, false,
+                             Texture::ALPHA);
+        for (int i = 0; i < NUM_SECTION_ICONS; ++i) {
+            Text::createGlyph(sectionIconNames[i], sectionIcons[i], 0,
+                              tex_size / 4 - 1, 0, tex_size, tex_size);
         }
     }
 
@@ -135,6 +149,7 @@ struct TextOverlayImpl : public TextOverlay {
         addShortcutHeader("Dialogs");
         addShortcut(Action::OPEN_DIALOG_SONG_PROPERTIES, "Simfile properties");
         addShortcut(Action::OPEN_DIALOG_CHART_PROPERTIES, "Chart properties");
+        addShortcut(Action::OPEN_DIALOG_SECTIONS, "Sections");
         addShortcut(Action::OPEN_DIALOG_CHART_LIST, "Chart list");
         addShortcut(Action::OPEN_DIALOG_NEW_CHART, "New chart");
         addShortcut(Action::OPEN_DIALOG_ADJUST_SYNC, "Adjust sync");

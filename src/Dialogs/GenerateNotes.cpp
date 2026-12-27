@@ -10,8 +10,17 @@
 #include <Editor/Selection.h>
 #include <Editor/StreamGenerator.h>
 
+#include <Editor/History.h>
+
+#include <Managers/ChartMan.h>
+#include <Managers/SectionMan.h>
 #include <Managers/SimfileMan.h>
 #include <Managers/StyleMan.h>
+
+#include <System/System.h>
+
+#include <utility>
+#include <vector>
 
 namespace Vortex {
 
@@ -87,7 +96,48 @@ void DialogGenerateNotes::onChanges(int changes) {
     }
 }
 
+bool DialogGenerateNotes::myGenerateInLabels() {
+    if (!gSectionMan || gChart->isClosed()) return false;
+
+    // Ranges are copied first, since generating notes changes the sections.
+    std::vector<std::pair<int, int>> ranges;
+    for (int id : gSectionMan->getSelection()) {
+        const Section* s = gSectionMan->findSection(id);
+        if (s && s->isLabel) {
+            ranges.push_back({s->startRow, s->startRow + s->lengthRows});
+        }
+    }
+    if (ranges.empty()) return false;
+
+    bool overwrites = false;
+    for (const Note& n : gChart->get()->notes) {
+        for (const auto& r : ranges) {
+            if (n.endrow >= r.first && n.row < r.second) overwrites = true;
+        }
+    }
+    if (overwrites &&
+        gSystem->showMessageDlg(
+            "Generate notes",
+            "This will overwrite notes in the selected labels. Continue?",
+            System::T_YES_NO, System::I_WARNING) != System::R_YES) {
+        return true;
+    }
+
+    gHistory->startChain();
+    for (const auto& r : ranges) {
+        streamGenerator_.generate(r.first, r.second,
+                                  SpacingTypes[spacingValue_]);
+    }
+    gHistory->finishChain("Generated notes in labels.");
+    HudNote("Generated notes in %d label(s).",
+            static_cast<int>(ranges.size()));
+    return true;
+}
+
 void DialogGenerateNotes::myGenerateNotes() {
+    // Selected labels take priority over the region.
+    if (myGenerateInLabels()) return;
+
     auto region = gSelection->getSelectedRegion();
     if (gSimfile->isClosed()) {
         HudNote("%s", "Open a simfile or music file first.");

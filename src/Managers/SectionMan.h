@@ -52,6 +52,9 @@ struct AltPatch {
 
 struct Section {
     bool isBase = false;
+    /// A text label. Stored like a base so it stands alone, but it has no
+    /// pattern or copies and never owns notes.
+    bool isLabel = false;
     int id = 0;
     int groupId = 0;
     std::string name;
@@ -101,6 +104,8 @@ struct SectionMan {
 
     virtual int createBase(int startRow, int endRow,
                            const std::string& name) = 0;
+    virtual int createLabel(int startRow, int endRow,
+                            const std::string& name) = 0;
     virtual int placeCopy(int baseId, int startRow) = 0;
     virtual void deleteSection(int id) = 0;
     virtual void regenerate() = 0;

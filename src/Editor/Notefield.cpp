@@ -151,7 +151,7 @@ static void SectionButtonRects(const Section& s, int fieldX, int fieldW, int y0,
         }
     };
     if (s.isBase) {
-        push(0, SEC_GLYPH_BASE, true);
+        push(0, s.isLabel ? -2 : SEC_GLYPH_BASE, true);
     } else {
         push(0, SEC_GLYPH_MIRROR_H, false);
         push(1, SEC_GLYPH_MIRROR_V, false);
@@ -1362,7 +1362,10 @@ struct NotefieldImpl : public Notefield {
                                                  : Cursor::HAND);
             }
 
-            Text::arrange(Text::MC, gs, SectionGlyphTag(b.glyph[i]).c_str());
+            // Glyph -2 is the plain "T" of a text label.
+            std::string icon =
+                b.glyph[i] == -2 ? "T" : SectionGlyphTag(b.glyph[i]);
+            Text::arrange(Text::MC, gs, icon.c_str());
             Text::draw(vec2i{b.r[i].x + b.r[i].w / 2, b.r[i].y + b.r[i].h / 2});
 
             if (draggingShift) {

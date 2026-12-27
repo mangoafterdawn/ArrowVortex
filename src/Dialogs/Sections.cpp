@@ -1,5 +1,6 @@
 #include <Dialogs/Sections.h>
 
+#include <Core/Canvas.h>
 #include <Core/Draw.h>
 #include <Core/GuiDraw.h>
 #include <Core/Renderer.h>
@@ -48,15 +49,13 @@ static int IndexFromQuant(int quant) {
     return ST_16TH - ST_4TH;
 }
 
-static std::string FormatPosition(int row, bool beats) {
-    if (beats) {
-        return Str::fmt("b%1")
-            .arg(static_cast<double>(row) / ROWS_PER_BEAT, 0, 2)
-            .str;
+static std::string FormatPosition(int row, int displayType) {
+    if (displayType == 1) {
+        return Str::val(static_cast<double>(row) / ROWS_PER_BEAT, 3, 3);
+    } else if (displayType == 2) {
+        return Str::val(row);
     }
-    double t = gTempo->rowToTime(row);
-    if (t < 0.0) t = 0.0;
-    return Str::formatTime(t);
+    return Str::formatTime(gTempo->rowToTime(row));
 }
 
 };  // anonymous namespace
@@ -86,8 +85,11 @@ void DialogSections::ModButton::onDraw() {
             Draw::outline(rect_, Color32a(Colors::white, 30));
         }
 
-        if (myIconIndex >= 0 && myIconIndex < NUM_SECTION_GLYPHS) {
-            Text::arrange(Text::MC, gs, SectionGlyphTag(myIconIndex).c_str());
+        if (myIconIndex == -2 ||
+            (myIconIndex >= 0 && myIconIndex < NUM_SECTION_GLYPHS)) {
+            std::string icon =
+                myIconIndex == -2 ? "T" : SectionGlyphTag(myIconIndex);
+            Text::arrange(Text::MC, gs, icon.c_str());
             Text::draw(vec2i{rect_.x + rect_.w / 2, rect_.y + rect_.h / 2});
         }
         return;
@@ -137,10 +139,21 @@ void DialogSections::ModButton::onDraw() {
 DialogSections::GroupList::GroupList(GuiContext* gui, DialogSections* owner)
     : WgScrollRegion(gui), myOwner(owner) {
     setScrollType(SCROLL_NEVER, SCROLL_WHEN_NEEDED);
+
+    Canvas c(32, 16);
+    c.setColor(ToColor(0.8f, 0.8f));
+    c.box(1, 1, 15, 15, 0.0f);
+    c.box(17, 1, 31, 15, 3.5f);
+    c.setColor(ToColor(0.6f, 0.8f));
+    c.box(2, 2, 14, 14, 0.0f);
+    c.box(18, 2, 30, 14, 2.5f);
+    myPositionTex.texture = c.createTexture();
+    myPositionTex.border = 4;
 }
 
 DialogSections::GroupList::~GroupList() {
     for (Row* r : myRows) {
+        delete r->position;
         delete r->name;
         for (ModButton* b : r->icons) delete b;
         delete r;
@@ -167,8 +180,10 @@ void DialogSections::GroupList::refresh() {
     struct Entry {
         int id;
         bool isCopy;
+        bool isLabel = false;
         uint32_t color;
         std::string name;
+        std::string position;
         SectionMods mods;
         bool hasAlt;
     };
@@ -185,7 +200,14 @@ void DialogSections::GroupList::refresh() {
             e.id = base->id;
             e.isCopy = false;
             e.color = base->color;
-            e.name = g.name + " (" + std::to_string(g.copyIds.size()) + ")";
+            e.isLabel = base->isLabel;
+            e.name = base->name;
+            // Display number of copies of a base in its name. 
+            //e.name = base->isLabel ? g.name
+            //                        : g.name + " (" +
+            //                              std::to_string(g.copyIds.size()) + ")";
+            e.position = FormatPosition(SectionActiveRange(*base).first,
+                                       myOwner->myDisplayType);
             e.mods = base->mods;
             e.hasAlt = false;
             entries.push_back(std::move(e));
@@ -196,8 +218,9 @@ void DialogSections::GroupList::refresh() {
                 c.id = s.id;
                 c.isCopy = true;
                 c.color = s.color;
-                c.name = gSectionMan->getDisplayName(s.id) + "  @" +
-                         FormatPosition(s.startRow, myOwner->myShowBeats);
+                c.name = gSectionMan->getDisplayName(s.id);
+                c.position = FormatPosition(SectionActiveRange(s).first,
+                                            myOwner->myDisplayType);
                 c.mods = s.mods;
                 c.hasAlt = s.hasAlt;
                 entries.push_back(std::move(c));
@@ -208,6 +231,7 @@ void DialogSections::GroupList::refresh() {
     bool countChanged = (myRows.size() != entries.size());
     while (myRows.size() < entries.size()) {
         Row* r = new Row;
+        r->position = new NameButton(getGui());
         r->name = new NameButton(getGui());
         for (int i = 0; i < NUM_MOD_ICONS; ++i) {
             r->icons[i] = new ModButton(getGui());
@@ -215,6 +239,7 @@ void DialogSections::GroupList::refresh() {
         myRows.push_back(r);
     }
     while (myRows.size() > entries.size()) {
+        delete myRows.back()->position;
         delete myRows.back()->name;
         for (ModButton* b : myRows.back()->icons) delete b;
         delete myRows.back();
@@ -227,6 +252,10 @@ void DialogSections::GroupList::refresh() {
         r->id = e.id;
         r->isCopy = e.isCopy;
         r->nameText = e.name;
+        r->positionText = e.position;
+        r->position->onPress.unbind();
+        r->position->onPress.bind(myOwner, &DialogSections::myJumpToSection,
+                                  e.id);
         r->nameColor = e.color;
         r->name->onPress.unbind();
         r->name->onPress.bind(myOwner, &DialogSections::mySelectSection, e.id);
@@ -240,8 +269,9 @@ void DialogSections::GroupList::refresh() {
 
         if (!e.isCopy) {
             r->icons[MOD_CROWN]->setup(
-                SEC_GLYPH_BASE, "",
-                "Base section - source pattern for this group");
+                e.isLabel ? -2 : SEC_GLYPH_BASE, "",
+                e.isLabel ? "Text label"
+                          : "Base section - source pattern for this group");
             r->icons[MOD_CROWN]->setShown(true);
             r->icons[MOD_CROWN]->setEnabled(true);
             r->icons[MOD_CROWN]->setPressed(true);
@@ -337,17 +367,20 @@ void DialogSections::GroupList::onTick() {
     int viewW = getViewWidth() - 2 * is_vertical_scrollbar_active_;
     int viewH = getViewHeight();
     int gap = gSystem->applyScaleFactor(2);
-    int iconW = gSystem->applyScaleFactor(24);
+    int iconW = gSystem->applyScaleFactor(20);
     int y = rect_.y - scroll_position_y_;
     vec2i mpos = gui_->getMousePos();
     bool mouseInView = IsInside({rect_.x, rect_.y, viewW, viewH}, mpos.x, mpos.y);
 
     for (Row* r : myRows) {
-        int leftInset = 0;
+        // Position, then the base icon (copies leave its slot empty, which
+        // indents them), then the title.
+        int posW = gSystem->applyScaleFactor(64);
+        r->position->arrange({rect_.x, y, posW, ROW_H});
         if (r->icons[MOD_CROWN]->isShown()) {
-            r->icons[MOD_CROWN]->arrange({rect_.x + 2, y, iconW, ROW_H});
-            leftInset = iconW + 2;
+            r->icons[MOD_CROWN]->arrange({rect_.x + posW + 2, y + 1, iconW, ROW_H - 2});
         }
+        int leftInset = posW + iconW + 2;
 
         int x = rect_.x + viewW - 2;
         int rightCount = 0;
@@ -355,16 +388,18 @@ void DialogSections::GroupList::onTick() {
             ModButton* b = r->icons[i];
             if (i == MOD_CROWN || !b->isShown()) continue;
             x -= iconW;
-            b->arrange({x, y, iconW, ROW_H});
-            x -= gap;
+            b->arrange({x, y + 1 , iconW, ROW_H - 2});
+            // x -= gap;
             ++rightCount;
         }
         int inset = rightCount ? (rect_.x + viewW - 2 - x) : 0;
-        r->name->set(r->nameText, r->nameColor, leftInset, inset);
+        int alpha = r->isCopy ? 45 : 90;
+        r->name->set(r->nameText, r->nameColor, leftInset, inset, alpha);
         r->name->arrange({rect_.x, y, viewW, ROW_H});
 
         bool rowVisible = (y + ROW_H > rect_.y) && (y < rect_.y + viewH);
-        bool rowCaptured = r->name->isCapturingMouse();
+        bool rowCaptured = r->name->isCapturingMouse() ||
+                           r->position->isCapturingMouse();
         for (ModButton* b : r->icons) {
             if (b->isCapturingMouse()) rowCaptured = true;
         }
@@ -372,6 +407,11 @@ void DialogSections::GroupList::onTick() {
         if ((rowVisible && mouseInView) || rowCaptured) {
             for (ModButton* b : r->icons) {
                 if (b->isShown()) b->tick();
+            }
+            r->position->tick();
+            if (r->position->isMouseOver()) {
+                GuiMain::setCursorIcon(Cursor::HAND);
+                GuiMain::setTooltip("Jump to section start");
             }
             r->name->tick();
         }
@@ -395,6 +435,17 @@ void DialogSections::GroupList::onDraw() {
     } else {
         for (Row* r : myRows) {
             r->name->draw();
+            // Drawn like a row of the Labels dialog.
+            {
+                recti p = r->position->getRect();
+                GuiDraw::getButton().base.draw(p, 0);
+                myPositionTex.draw(p, 0, RGBAtoColor32(139, 148, 148, 255));
+                Text::arrange(Text::MR, r->positionText.c_str());
+                Text::draw(vec2i{p.x + p.w - 6, p.y + p.h / 2});
+                if (r->position->isMouseOver()) {
+                    GuiDraw::getButton().hover.draw(p, 0);
+                }
+            }
             for (ModButton* b : r->icons) {
                 if (b->isShown()) b->draw();
             }
@@ -434,21 +485,15 @@ void DialogSections::myAddQuantItems(WgDroplist* list) {
 
 void DialogSections::myCreateWidgets() {
     AddCollapsibleSection(
-        myLayout, mySectionHeaders, "Section Management", 340, [&] {
-            myLayout.row().col(118).col(118).col(96);
-            myCursorInfo = myLayout.add<WgLabel>();
-            myCursorInfo->setAlign(Text::ML);
-            myRegionInfo = myLayout.add<WgLabel>();
-            myRegionInfo->setAlign(Text::ML);
-            myBeatsTimeBtn = myLayout.add<WgButton>();
-            myBeatsTimeBtn->text.set("Beats");
-            myBeatsTimeBtn->onPress.bind(this,
-                                         &DialogSections::myToggleBeatsTime);
-
-            myLayout.row().col(168).col(168);
+        myLayout, mySectionHeaders, "Create & Place", 340, [&] {
+            myLayout.row().col(110).col(110).col(110);
             myCreateBaseBtn = myLayout.add<WgButton>();
             myCreateBaseBtn->text.set("Create Base");
             myCreateBaseBtn->onPress.bind(this, &DialogSections::myCreateBase);
+            myCreateLabelBtn = myLayout.add<WgButton>();
+            myCreateLabelBtn->text.set("Create Label");
+            myCreateLabelBtn->onPress.bind(this,
+                                           &DialogSections::myCreateLabel);
             myPlaceCopyBtn = myLayout.add<WgButton>();
             myPlaceCopyBtn->text.set("Place Copy");
             myPlaceCopyBtn->onPress.bind(this, &DialogSections::myPlaceCopy);
@@ -480,8 +525,17 @@ void DialogSections::myCreateWidgets() {
         myColorPicker->alpha.bind(&myColA);
         myColorPicker->onChange.bind(this, &DialogSections::myColorChanged);
 
-        myLayout.row().col(160).col(160);
-        myDeleteBtn=myLayout.add<WgButton>(); myDeleteBtn->text.set("Delete Selected");
+        myLayout.row().col(96).col(64).col(172);
+        myDisplayTypeBtn = myLayout.add<WgCycleButton>();
+        myDisplayTypeBtn->addItem("Time");
+        myDisplayTypeBtn->addItem("Beat");
+        myDisplayTypeBtn->addItem("Row");
+        myDisplayTypeBtn->value.bind(&myDisplayType);
+        myDisplayTypeBtn->onChange.bind(
+            this, &DialogSections::myOnDisplayTypeChanged);
+        myDisplayTypeBtn->setTooltip("Change the unit used for positions.");
+        myDeleteBtn=myLayout.add<WgButton>(); myDeleteBtn->text.set("{g:trash}");
+        myDeleteBtn->setTooltip("Delete selected");
         myDeleteBtn->onPress.bind(this,&DialogSections::myDeleteSelected);
         myRevertBtn=myLayout.add<WgButton>(); myRevertBtn->text.set("Revert Section");
         myRevertBtn->onPress.bind(this,&DialogSections::myRevertSelected);
@@ -626,14 +680,11 @@ void DialogSections::myUpdateWidgets() {
 
     uint64_t curVersion = gSectionMan->getVersion();
     bool needsListRefresh = (curVersion != myLastSectionVersion) ||
-                            (myShowBeats != myLastShowBeats);
+                            (myDisplayType != myLastDisplayType);
 
     if (gChart->isClosed()) {
-        myCursorInfo->text.set("Cursor: -");
-        myCursorInfo->setEnabled(false);
-        myRegionInfo->text.set("Region: -");
-        myRegionInfo->setEnabled(false);
         myCreateBaseBtn->setEnabled(false);
+        myCreateLabelBtn->setEnabled(false);
         myPlaceCopyBtn->setEnabled(false);
         myConfirmBtn->setEnabled(false);
         myCancelBtn->setEnabled(false);
@@ -650,37 +701,19 @@ void DialogSections::myUpdateWidgets() {
         myCropEndSpin->setEnabled(false);
         myCropQuantList->setEnabled(false);
         if (!myRenameEdit->isCapturingText()) myRenameText.clear();
-        myLastCursorRow = -1;
         if (myGroupList && needsListRefresh) {
             myGroupList->refresh();
             myLastSectionVersion = curVersion;
-            myLastShowBeats = myShowBeats;
+            myLastDisplayType = myDisplayType;
         }
         return;
     }
 
-    int cursorRow = gView->getCursorRow();
     auto reg = gSelection->getSelectedRegion();
     bool hasReg = !reg.isEmpty() && reg.endRow > reg.beginRow;
 
-    if (cursorRow != myLastCursorRow || myShowBeats != myLastShowBeats) {
-        myCursorInfo->text.set("Cursor: " +
-                               FormatPosition(cursorRow, myShowBeats));
-        myCursorInfo->setEnabled(true);
-        myLastCursorRow = cursorRow;
-    }
-    if (reg.beginRow != myLastRegionBegin || reg.endRow != myLastRegionEnd ||
-        myShowBeats != myLastShowBeats) {
-        myRegionInfo->text.set(
-            hasReg ? "Region: " +
-                         FormatPosition(reg.endRow - reg.beginRow, myShowBeats)
-                   : "Region: 0");
-        myRegionInfo->setEnabled(hasReg);
-        myLastRegionBegin = reg.beginRow;
-        myLastRegionEnd = reg.endRow;
-    }
-
     myCreateBaseBtn->setEnabled(hasReg);
+    myCreateLabelBtn->setEnabled(hasReg);
     
     // The selection can also change from the notefield.
     mySelectedSectionId = gSectionMan->getPrimarySelection();
@@ -689,7 +722,8 @@ void DialogSections::myUpdateWidgets() {
 
     bool prev = gSectionMan->isPreviewing();
     int baseForPlace = sel ? (sel->isBase ? sel->id : sel->groupId) : -1;
-    myPlaceCopyBtn->setEnabled(baseForPlace >= 0 && !prev && !multi);
+    myPlaceCopyBtn->setEnabled(baseForPlace >= 0 && !prev && !multi &&
+                               !sel->isLabel);
     myConfirmBtn->setEnabled(prev);
     myCancelBtn->setEnabled(prev);
     myDeleteBtn->setEnabled(sel!=nullptr);
@@ -769,7 +803,7 @@ if (t) {
         if (needsListRefresh) {
             myGroupList->refresh();
             myLastSectionVersion = curVersion;
-            myLastShowBeats = myShowBeats;
+            myLastDisplayType = myDisplayType;
         }
     }
 }
@@ -855,15 +889,20 @@ void DialogSections::myToggleMirrorV() {
     myApplyMods();
 }
 
-void DialogSections::myToggleBeatsTime() {
-    myShowBeats = !myShowBeats;
-    myBeatsTimeBtn->text.set(myShowBeats ? "Beats" : "Time");
-    myUpdateWidgets();
-}
+void DialogSections::myOnDisplayTypeChanged() { myUpdateWidgets(); }
 
 void DialogSections::mySetSelected(int id) {
     mySelectedSectionId = id;
     if (gSectionMan) gSectionMan->select(id);
+}
+
+void DialogSections::myJumpToSection(int id) {
+    if (!gSectionMan) return;
+    const Section* s = gSectionMan->findSection(id);
+    if (!s) return;
+    gView->setCursorRow(SectionActiveRange(*s).first);
+    mySetSelected(id);
+    myUpdateWidgets();
 }
 
 // A click on a list row: Ctrl toggles, Shift selects a range.
@@ -981,6 +1020,27 @@ void DialogSections::myCreateBase() {
     }
 }
 
+void DialogSections::myCreateLabel() {
+    if (!gSectionMan || gChart->isClosed()) return;
+    auto r = gSelection->getSelectedRegion();
+    if (r.isEmpty() || r.endRow <= r.beginRow) {
+        HudWarning("Select a region first.");
+        return;
+    }
+    int n = 1;
+    for (const Section& s : gSectionMan->getSections()) {
+        if (s.isLabel) ++n;
+    }
+    int id = gSectionMan->createLabel(r.beginRow, r.endRow,
+                                      "Label " + std::to_string(n));
+    if (id > 0) {
+        mySetSelected(id);
+        myLoadedUiId = -2;
+        myLoadedColorId = -2;
+        myUpdateWidgets();
+    }
+}
+
 void DialogSections::myPlaceCopy() {
     if (!gSectionMan || gChart->isClosed()) return;
     const Section* sel = gSectionMan->findSection(mySelectedSectionId);
@@ -1055,8 +1115,7 @@ void DialogSections::loadSettings(const XmrNode& o) {
         std::string k = "section" + std::to_string(i);
         mySectionHeaders[i]->setCollapsed(o.get(k.c_str(), false));
     }
-    myShowBeats = o.get("showBeats", true);
-    if (myBeatsTimeBtn) myBeatsTimeBtn->text.set(myShowBeats ? "Beats" : "Time");
+    myDisplayType = std::clamp(o.get("displayType", myDisplayType), 0, 2);
 }
 
 void DialogSections::saveSettings(XmrNode& o) const {
@@ -1064,7 +1123,7 @@ void DialogSections::saveSettings(XmrNode& o) const {
         std::string k = "section" + std::to_string(i);
         o.addAttrib(k.c_str(), mySectionHeaders[i]->isCollapsed());
     }
-    o.addAttrib("showBeats", myShowBeats);
+    o.addAttrib("displayType", static_cast<long>(myDisplayType));
 }
 
 };  // namespace Vortex

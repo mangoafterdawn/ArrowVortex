@@ -59,8 +59,9 @@ class DialogSections : public EditorDialog {
     void myOnCropQuantChanged();
     void myToggleMirrorH();
     void myToggleMirrorV();
-    void myToggleBeatsTime();
+    void myOnDisplayTypeChanged();
     void myCreateBase();
+    void myCreateLabel();
     void myPlaceCopy();
     void myConfirmPreview();
     void myCancelPreview();
@@ -69,6 +70,7 @@ class DialogSections : public EditorDialog {
     void myColorChanged();
     void mySelectSection(int id);
     void mySetSelected(int id);
+    void myJumpToSection(int id);
     void myToggleSectionMirror(int args);
     void myFocusShift(int id);
     void myFocusCropStart(int id);
@@ -80,12 +82,9 @@ class DialogSections : public EditorDialog {
     int myLoadedColorId = -2;
     uint32_t myLoadedColor = 0;
     uint64_t myLastSectionVersion = 0;
-    int myLastCursorRow = -1;
-    int myLastRegionBegin = 0;
-    int myLastRegionEnd = 0;
     std::vector<int> myLastSig;
-    bool myShowBeats = true;
-    bool myLastShowBeats = true;
+    int myDisplayType = 0;  // Time, beat or row, as in the Labels dialog.
+    int myLastDisplayType = -1;
     bool mySyncingColor = false;
 
     bool myMirrorH = false;
@@ -101,10 +100,9 @@ class DialogSections : public EditorDialog {
     float myColB = 0.4f;
     float myColA = 1.f;
 
-    WgLabel* myCursorInfo = nullptr;
-    WgLabel* myRegionInfo = nullptr;
-    WgButton* myBeatsTimeBtn = nullptr;
+    WgCycleButton* myDisplayTypeBtn = nullptr;
     WgButton* myCreateBaseBtn = nullptr;
+    WgButton* myCreateLabelBtn = nullptr;
     WgButton* myPlaceCopyBtn = nullptr;
     WgButton* myDeleteBtn = nullptr;
     GroupList* myGroupList = nullptr;
@@ -167,17 +165,19 @@ class DialogSections::NameButton : public WgButton {
     explicit NameButton(GuiContext* gui) : WgButton(gui) {}
 
     void set(const std::string& text, uint32_t color, int indent,
-             int rightInset) {
+             int rightInset, int fillAlpha) {
         myText = text;
         myColor = color;
         myIndent = indent;
         myRightInset = rightInset;
+        myFillAlpha = fillAlpha;
     }
 
     void onDraw() override {
         auto& b = GuiDraw::getButton();
         b.base.draw(rect_, 0);
-        Draw::fill(rect_, Color32a(myColor, 70));
+        // Inset, so the button's edges stay crisp.
+        Draw::fill(Shrink(rect_, 1), Color32a(myColor, myFillAlpha));
         if (isCapturingMouse()) {
             b.pressed.draw(rect_, 0);
         } else if (isMouseOver()) {
@@ -198,6 +198,7 @@ class DialogSections::NameButton : public WgButton {
     uint32_t myColor = 0;
     int myIndent = 0;
     int myRightInset = 0;
+    int myFillAlpha = 70;
 };
 
 class DialogSections::GroupList : public WgScrollRegion {
@@ -220,11 +221,14 @@ class DialogSections::GroupList : public WgScrollRegion {
         bool isCopy = false;
         std::string nameText;
         uint32_t nameColor = 0;
+        NameButton* position = nullptr;
         NameButton* name = nullptr;
+        std::string positionText;
         ModButton* icons[NUM_MOD_ICONS] = {};
     };
 
     DialogSections* myOwner;
+    TileRect2 myPositionTex;  // Same bar as the Labels dialog.
     std::vector<Row*> myRows;
     int mySelectedId = -1;
 };

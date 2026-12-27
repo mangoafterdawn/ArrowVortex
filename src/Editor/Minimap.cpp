@@ -17,6 +17,7 @@
 #include <Editor/TextOverlay.h>
 #include <Editor/View.h>
 
+#include <Managers/SectionMan.h>
 #include <Managers/ChartMan.h>
 #include <Managers/NoteMan.h>
 #include <Managers/SimfileMan.h>
@@ -373,6 +374,26 @@ struct MinimapImpl : public Minimap {
         rect = Shrink(rect, 1);
         Renderer::pushScissorRect(rect);
         rect = myGetMapRect();
+
+        // Draw the sections as translucent areas, later ones on top.
+        if (gSectionMan && gChart->isOpen() && myNotesH > 0) {
+            std::vector<const Section*> secs;
+            for (const Section& s : gSectionMan->getSections()) {
+                secs.push_back(&s);
+            }
+            std::sort(secs.begin(), secs.end(),
+                      [](const Section* a, const Section* b) {
+                          return a->order < b->order;
+                      });
+            for (const Section* s : secs) {
+                auto r = SectionActiveRange(*s);
+                if (r.second <= 0) continue;
+                int alpha = gSectionMan->isSelected(s->id) ? 150 : 80;
+                drawRegion(rect.x, rect.w, gView->rowToOffset(r.first),
+                           gView->rowToOffset(r.first + r.second),
+                           Color32a(s->color, alpha));
+            }
+        }
 
         // Draw the region selection if there is one.
         auto region = gSelection->getSelectedRegion();

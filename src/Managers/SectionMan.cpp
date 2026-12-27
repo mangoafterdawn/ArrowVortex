@@ -106,7 +106,7 @@ static bool SectionsEqual(const std::vector<Section>& a,
     for (size_t i = 0; i < a.size(); ++i) {
         const Section& sa = a[i];
         const Section& sb = b[i];
-        if (sa.isBase != sb.isBase || sa.id != sb.id ||
+        if (sa.isBase != sb.isBase || sa.isLabel != sb.isLabel || sa.id != sb.id ||
             sa.groupId != sb.groupId || sa.name != sb.name ||
             sa.customName != sb.customName || sa.copyName != sb.copyName ||
             sa.startRow != sb.startRow || sa.lengthRows != sb.lengthRows ||
@@ -423,7 +423,8 @@ static void ShiftNotesForInsert(std::vector<Note>& notes, int relStart,
 
 static void EncodeSection(WriteStream& out, const Section& s) {
     uint8_t flags = (s.isBase ? 1 : 0) | (s.hasAlt ? 2 : 0) |
-                    (s.mods.mirrorH ? 4 : 0) | (s.mods.mirrorV ? 8 : 0);
+                    (s.mods.mirrorH ? 4 : 0) | (s.mods.mirrorV ? 8 : 0) |
+                    (s.isLabel ? 16 : 0);
     out.write<uint8_t>(flags);
     out.write<int32_t>(s.id);
     out.write<int32_t>(s.groupId);
@@ -453,6 +454,7 @@ static void EncodeSection(WriteStream& out, const Section& s) {
 static void DecodeSection(ReadStream& in, Section& s) {
     uint8_t flags = in.read<uint8_t>();
     s.isBase = (flags & 1) != 0;
+    s.isLabel = (flags & 16) != 0;
     s.hasAlt = (flags & 2) != 0;
     s.mods.mirrorH = (flags & 4) != 0;
     s.mods.mirrorV = (flags & 8) != 0;
@@ -520,6 +522,7 @@ static std::vector<Section> DecodeSections(ReadStream& in) {
 static void WriteSectionNode(XmrNode* sn, const Section& s) {
     sn->addAttrib("id", static_cast<long>(s.id));
     sn->addAttrib("isBase", s.isBase);
+    sn->addAttrib("isLabel", s.isLabel);
     sn->addAttrib("groupId", static_cast<long>(s.groupId));
     sn->addAttrib("name", s.name.c_str());
     sn->addAttrib("customName", s.customName.c_str());
@@ -563,6 +566,7 @@ static void WriteSectionNode(XmrNode* sn, const Section& s) {
 static void ReadSectionNode(XmrNode* sn, Section& s, int numCols = 0) {
     s.id = static_cast<int>(sn->get("id", 0));
     s.isBase = sn->get("isBase", false);
+    s.isLabel = sn->get("isLabel", false);
     s.groupId = static_cast<int>(sn->get("groupId", 0));
     s.name = sn->get("name", "");
     s.customName = sn->get("customName", "");
@@ -851,6 +855,7 @@ struct SectionManImpl : public SectionMan {
         const Section* best = nullptr;
         int bestOrder = -1;
         for (const Section& s : *myActiveSections) {
+            if (s.isLabel) continue;
             auto r = SectionActiveRange(s);
             if (row >= r.first && row < r.first + r.second) {
                 if (s.order > bestOrder) {
@@ -894,6 +899,11 @@ struct SectionManImpl : public SectionMan {
             }
             out.push_back(std::move(g));
         }
+        // Listed in the order the bases appear in the chart.
+        std::stable_sort(out.begin(), out.end(),
+                         [](const GroupSummary& a, const GroupSummary& b) {
+                             return a.baseRow < b.baseRow;
+                         });
         return out;
     }
 
@@ -1005,6 +1015,7 @@ struct SectionManImpl : public SectionMan {
 
     static void myRebuildBasePattern(Section& base, const NoteList& sourceNotes,
                                      const std::vector<Section>& refSections) {
+        if (base.isLabel) return;  // Labels have no pattern.
         auto inAnyCopy = [&](int row) {
             for (const Section& s : refSections) {
                 if (s.isBase) continue;
@@ -1202,10 +1213,34 @@ struct SectionManImpl : public SectionMan {
         return myActiveSections->back().id;
     }
 
+    int createLabel(int startRow, int endRow,
+                    const std::string& name) override {
+        if (!gChart || gChart->isClosed() || endRow <= startRow) return 0;
+        std::vector<Section> beforeSecs = *myActiveSections;
+        NoteList notes = mySnapshotNotes();
+
+        Section label;
+        label.isBase = true;
+        label.isLabel = true;
+        label.id = myNextId();
+        label.groupId = label.id;
+        label.name = name;
+        label.startRow = startRow;
+        label.lengthRows = endRow - startRow;
+        label.order = myNextOrder();
+        label.color = RGBAtoColor32(150, 150, 150, 255);
+        int id = label.id;
+        myActiveSections->push_back(std::move(label));
+        myCommitSnapshots(beforeSecs, notes, *myActiveSections, notes,
+                          "Created label");
+        ++myVersion;
+        return id;
+    }
+
     int placeCopy(int baseId, int startRow) override {
         if (!gChart || gChart->isClosed()) return 0;
         const Section* base = findSection(baseId);
-        if (!base || !base->isBase) return 0;
+        if (!base || !base->isBase || base->isLabel) return 0;
 
         int endRow = startRow + base->lengthRows;
         for (const Section& s : *myActiveSections) {
@@ -1609,7 +1644,16 @@ struct SectionManImpl : public SectionMan {
         std::vector<Section> previous = *myActiveSections;
         *myActiveSections = myModifyBeforeSections;
         Section* s = myFindMutable(sectionId);
-        if (!s || s->isBase) return;
+        if (!s) return;
+        if (s->isLabel) {
+            // Only the label moves; the notes stay where they are.
+            s->startRow = std::max(0, newStartRow);
+            s->order = myNextOrder();
+            myMoveOverwrites = false;
+            ++myVersion;
+            return;
+        }
+        if (s->isBase) return;
 
         auto oldRange = SectionActiveRange(*s);
         int startRow = std::max(0, newStartRow);
@@ -1679,6 +1723,15 @@ struct SectionManImpl : public SectionMan {
         if (!gChart || gChart->isClosed()) return true;
 
         const Section& src = myClipSection;
+        if (src.isLabel) {
+            int id = createLabel(row, row + src.lengthRows, src.name);
+            if (Section* label = myFindMutable(id)) {
+                label->customName = src.customName;
+                label->color = src.color;
+                select(id);
+            }
+            return true;
+        }
         int baseId = src.isBase ? src.id : src.groupId;
         const Section* base = findSection(baseId);
         if (myClipKey != myActiveKey || !base || !base->isBase) {
@@ -1820,7 +1873,7 @@ struct SectionManImpl : public SectionMan {
         if (myPreviewActive) previewCancel();
         if (!gChart || gChart->isClosed()) return;
         const Section* base = findSection(baseId);
-        if (!base || !base->isBase) return;
+        if (!base || !base->isBase || base->isLabel) return;
 
         int endRow = startRow + base->lengthRows;
         for (const Section& s : *myActiveSections) {

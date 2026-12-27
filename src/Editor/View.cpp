@@ -499,7 +499,7 @@ struct ViewImpl : public View, public InputHandler {
         if (id <= 0) return false;
         const Section* s = gSectionMan->findSection(id);
         if (!s) return false;
-        if (s->isBase || gSectionMan->isPreviewing()) {
+        if ((s->isBase && !s->isLabel) || gSectionMan->isPreviewing()) {
             gSectionMan->select(id);
             return true;
         }

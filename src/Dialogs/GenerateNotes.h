@@ -19,6 +19,7 @@ class DialogGenerateNotes : public EditorDialog, public InputHandler {
    private:
     void myCreateWidgets();
     void myGenerateNotes();
+    bool myGenerateInLabels();
 
     StreamGenerator streamGenerator_;
     WgDroplist* spacingDroplist_;

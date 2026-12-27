@@ -69,6 +69,13 @@ struct ViewImpl : public View, public InputHandler {
     // Section shift-icon dragging.
     bool myIsDraggingShift = false;
     int myShiftDragSectionId = -1;
+
+    int myMoveDragId = 0;
+    int myMoveDragPressRow = 0;
+    int myMoveDragPressY = 0;
+    int myMoveDragOrigStart = 0;
+    int myMoveDragOrigCrop = 0;
+    bool myMoveDragMoved = false;
     int myShiftDragStartY = 0;
     int myShiftDragLastSteps = 0;
     bool myShiftDragMoved = false;
@@ -153,6 +160,12 @@ struct ViewImpl : public View, public InputHandler {
     void onMousePress(MousePress& evt) override {
         if (evt.handled) return;
 
+        if (myMoveDragId > 0 && evt.button == Mouse::RMB) {
+            finishMoveDrag(false);
+            evt.handled = true;
+            return;
+        }
+
         if (myIsDraggingShift && evt.button == Mouse::RMB) {
             cancelShiftDrag();
             evt.handled = true;
@@ -181,12 +194,30 @@ struct ViewImpl : public View, public InputHandler {
             return;
         }
 
+        if (evt.button == Mouse::LMB && tryStartMoveDrag(evt.x, evt.y)) {
+            evt.handled = true;
+            return;
+        }
+
         if (evt.button == Mouse::LMB && gNotefield) {
             int candleRow = gNotefield->getCandleLabelRowAt(evt.x, evt.y);
             if (candleRow != -1) {
                 setCursorRow(candleRow);
                 evt.handled = true;
                 return;
+            }
+        }
+
+        // Clicking in a section selects it, clicking anywhere else in the
+        // view clears the selection. The event isn't consumed, so box
+        // selection still works.
+        if (evt.button == Mouse::LMB && gNotefield && gSectionMan &&
+            !isMouseOverReceptors(evt.x, evt.y)) {
+            int id = gNotefield->getSectionAreaAt(evt.x, evt.y);
+            if (id > 0) {
+                gSectionMan->select(id);
+            } else {
+                gSectionMan->setSelection({}, -1);
             }
         }
 
@@ -213,6 +244,13 @@ struct ViewImpl : public View, public InputHandler {
 
     void onMouseRelease(MouseRelease& evt) override {
         
+        // Finish moving a section
+        if (myMoveDragId > 0 && evt.button == Mouse::LMB) {
+            finishMoveDrag(true);
+            evt.handled = true;
+            return;
+        }
+
         // Finish a section shift drag
         if (myIsDraggingShift && evt.button == Mouse::LMB) {
             finishShiftDrag(true);
@@ -452,6 +490,85 @@ struct ViewImpl : public View, public InputHandler {
     void cancelShiftDrag() { finishShiftDrag(false); }
 
     // ============================================================================================
+    // ViewImpl :: section title dragging.
+
+    // Only copies can be moved. Bases are selected by their title bar.
+    bool tryStartMoveDrag(int x, int y) {
+        if (!gNotefield || !gSectionMan) return false;
+        int id = gNotefield->getSectionTitleAt(x, y);
+        if (id <= 0) return false;
+        const Section* s = gSectionMan->findSection(id);
+        if (!s) return false;
+        if (s->isBase || gSectionMan->isPreviewing()) {
+            gSectionMan->select(id);
+            return true;
+        }
+        myMoveDragId = id;
+        myMoveDragPressRow = offsetToRow(yToOffset(y));
+        myMoveDragPressY = y;
+        myMoveDragOrigStart = s->startRow;
+        myMoveDragOrigCrop = s->mods.cropStart;
+        myMoveDragMoved = false;
+        gSectionMan->beginSectionModify(id);
+        return true;
+    }
+
+    void updateMoveDrag(int mouseY) {
+        // Ignore small jitters, so a click doesn't move anything.
+        if (!myMoveDragMoved && std::abs(mouseY - myMoveDragPressY) < 4) return;
+        myMoveDragMoved = true;
+
+        int delta = offsetToRow(yToOffset(mouseY)) - myMoveDragPressRow;
+        int visible = myMoveDragOrigStart + myMoveDragOrigCrop + delta;
+        visible = snapRow(std::max(0, visible), SNAP_CLOSEST);
+        gSectionMan->moveCopySilent(myMoveDragId,
+                                    visible - myMoveDragOrigCrop);
+        gSystem->setCursor(Cursor::SIZE_NS);
+    }
+
+    void finishMoveDrag(bool commit) {
+        if (myMoveDragId <= 0) return;
+        myMoveDragId = 0;  // Cleared first: the dialog below pumps events.
+        if (commit && gSectionMan->moveOverwritesNotes()) {
+            auto answer = gSystem->showMessageDlg(
+                "Move section",
+                "Moving the section here overwrites existing notes. Continue?",
+                System::T_YES_NO, System::I_WARNING);
+            commit = (answer == System::R_YES);
+        }
+        // A plain click changed nothing, so there is nothing to roll back.
+        gSectionMan->endSectionModify(commit || !myMoveDragMoved);
+    }
+
+    // ============================================================================================
+    // ViewImpl :: section jumps.
+
+    void jumpSection(int direction) override {
+        if (!gSectionMan) return;
+        int cursor = getCursorRow(), target = -1;
+        for (const Section& s : gSectionMan->getSections()) {
+            int row = SectionActiveRange(s).first;
+            if ((row - cursor) * direction <= 0) continue;
+            if (target < 0 || (row - target) * direction < 0) target = row;
+        }
+        if (target >= 0) setCursorRow(target);
+    }
+
+    void jumpSectionEdge(bool toEnd) override {
+        if (!gSectionMan) return;
+        int cursor = getCursorRow();
+        const Section* found = nullptr;
+        for (const Section& s : gSectionMan->getSections()) {
+            auto r = SectionActiveRange(s);
+            if (cursor < r.first || cursor > r.first + r.second) continue;
+            if (!found || s.order > found->order) found = &s;
+        }
+        if (!found) return;
+        auto r = SectionActiveRange(*found);
+        setCursorRow(toEnd ? r.first + r.second : r.first);
+    }
+
+    // ============================================================================================
     // ViewImpl :: member functions.
 
     double getZoomLevel() const override { return myZoomLevel; }
@@ -510,6 +627,10 @@ struct ViewImpl : public View, public InputHandler {
             int row = offsetToRow(yToOffset(mpos.y));
             updateCropDrag(myCropDragIsBase ? snapRow(row, SNAP_CLOSEST) : row);
             gSystem->setCursor(Cursor::SIZE_NS);
+        }
+
+        if (myMoveDragId > 0) {
+            updateMoveDrag(mpos.y);
         }
 
         if (myIsDraggingShift) {

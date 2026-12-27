@@ -149,6 +149,20 @@ DialogSections::GroupList::~GroupList() {
 
 void DialogSections::GroupList::setSelected(int id) { mySelectedId = id; }
 
+std::set<int> DialogSections::GroupList::idsBetween(int a, int b) const {
+    int i = -1, j = -1;
+    for (size_t k = 0; k < myRows.size(); ++k) {
+        if (myRows[k]->id == a) i = static_cast<int>(k);
+        if (myRows[k]->id == b) j = static_cast<int>(k);
+    }
+    if (i < 0 || j < 0) return {b};
+    std::set<int> ids;
+    for (int k = std::min(i, j); k <= std::max(i, j); ++k) {
+        ids.insert(myRows[k]->id);
+    }
+    return ids;
+}
+
 void DialogSections::GroupList::refresh() {
     struct Entry {
         int id;
@@ -384,9 +398,11 @@ void DialogSections::GroupList::onDraw() {
             for (ModButton* b : r->icons) {
                 if (b->isShown()) b->draw();
             }
-            if (r->id == mySelectedId) {
-                Draw::outline({rect_.x, r->name->getRect().y, w, ROW_H},
-                              Color32a(Colors::white, 170));
+            if (gSectionMan && gSectionMan->isSelected(r->id)) {
+                recti row = {rect_.x, r->name->getRect().y, w, ROW_H};
+                Draw::fill(row, Color32a(Colors::white, 25));
+                Draw::outline(row, Color32a(Colors::white,
+                                            r->id == mySelectedId ? 200 : 110));
             }
         }
     }
@@ -666,20 +682,18 @@ void DialogSections::myUpdateWidgets() {
 
     myCreateBaseBtn->setEnabled(hasReg);
     
+    // The selection can also change from the notefield.
+    mySelectedSectionId = gSectionMan->getPrimarySelection();
     const Section* sel = gSectionMan->findSection(mySelectedSectionId);
-    if (!sel) {
-        auto groups = gSectionMan->getGroups();
-        mySelectedSectionId = groups.empty() ? -1 : groups[0].baseId;
-        sel = gSectionMan->findSection(mySelectedSectionId);
-    }
+    const bool multi = gSectionMan->getSelection().size() > 1;
 
     bool prev = gSectionMan->isPreviewing();
     int baseForPlace = sel ? (sel->isBase ? sel->id : sel->groupId) : -1;
-    myPlaceCopyBtn->setEnabled(baseForPlace >= 0 && !prev);
+    myPlaceCopyBtn->setEnabled(baseForPlace >= 0 && !prev && !multi);
     myConfirmBtn->setEnabled(prev);
     myCancelBtn->setEnabled(prev);
     myDeleteBtn->setEnabled(sel!=nullptr);
-    myRenameEdit->setEnabled(sel!=nullptr);
+    myRenameEdit->setEnabled(sel!=nullptr && !multi);
     myColorPicker->setEnabled(sel!=nullptr);
     if (myRevertBtn) {
         bool hasSel = !gNotes->noneSelected();
@@ -698,9 +712,16 @@ void DialogSections::myUpdateWidgets() {
     }
 
     const Section* t = myTargetSection();
-    bool en = t && (prev || !t->isBase);
-    myMirrorHBtn->setEnabled(en);
-    myMirrorVBtn->setEnabled(en);
+    bool en = t && (prev || !t->isBase) && (prev || !multi);
+    bool canMirror = en;
+    if (multi && !prev) {
+        for (int id : gSectionMan->getSelection()) {
+            const Section* s = gSectionMan->findSection(id);
+            if (s && !s->isBase) canMirror = true;
+        }
+    }
+    myMirrorHBtn->setEnabled(canMirror);
+    myMirrorVBtn->setEnabled(canMirror);
     myShiftStepsSpin->setEnabled(en);
     myShiftQuantList->setEnabled(en);
     myCropStartSpin->setEnabled(en);
@@ -780,7 +801,7 @@ void DialogSections::setFocus(const char* name) {
         return;
     }
 
-    mySelectedSectionId = static_cast<int>(id);
+    mySetSelected(static_cast<int>(id));
     myLoadedUiId = -2;
     myLoadedColorId = -2;
     myUpdateWidgets();
@@ -813,12 +834,22 @@ void DialogSections::myOnCropQuantChanged() {
 }
 
 void DialogSections::myToggleMirrorH() {
+    if (!gSectionMan->isPreviewing() && gSectionMan->getSelection().size() > 1) {
+        gSectionMan->toggleMirror(gSectionMan->getSelection(), false);
+        myUpdateWidgets();
+        return;
+    }
     myMirrorH = !myMirrorH;
     myMirrorHBtn->setPressed(myMirrorH);
     myApplyMods();
 }
 
 void DialogSections::myToggleMirrorV() {
+    if (!gSectionMan->isPreviewing() && gSectionMan->getSelection().size() > 1) {
+        gSectionMan->toggleMirror(gSectionMan->getSelection(), true);
+        myUpdateWidgets();
+        return;
+    }
     myMirrorV = !myMirrorV;
     myMirrorVBtn->setPressed(myMirrorV);
     myApplyMods();
@@ -830,8 +861,31 @@ void DialogSections::myToggleBeatsTime() {
     myUpdateWidgets();
 }
 
-void DialogSections::mySelectSection(int id) {
+void DialogSections::mySetSelected(int id) {
     mySelectedSectionId = id;
+    if (gSectionMan) gSectionMan->select(id);
+}
+
+// A click on a list row: Ctrl toggles, Shift selects a range.
+void DialogSections::mySelectSection(int id) {
+    if (!gSectionMan) return;
+    const int keys = gSystem->getKeyFlags();
+    std::set<int> ids = gSectionMan->getSelection();
+    int primary = gSectionMan->getPrimarySelection();
+    if (keys & Keyflag::CTRL) {
+        if (ids.count(id)) {
+            ids.erase(id);
+        } else {
+            ids.insert(id);
+            primary = id;
+        }
+    } else if ((keys & Keyflag::SHIFT) && primary >= 0) {
+        ids = myGroupList->idsBetween(primary, id);
+    } else {
+        ids = {id};
+        primary = id;
+    }
+    gSectionMan->setSelection(ids, primary);
     myLoadedUiId = -2;
     myLoadedColorId = -2;
     myUpdateWidgets();
@@ -843,7 +897,12 @@ void DialogSections::myToggleSectionMirror(int args) {
     if (!gSectionMan) return;
     const Section* s = gSectionMan->findSection(id);
     if (!s || s->isBase) return;
-    mySelectSection(id);
+    if (gSectionMan->isSelected(id) && gSectionMan->getSelection().size() > 1) {
+        gSectionMan->toggleMirror(gSectionMan->getSelection(), v);
+        myUpdateWidgets();
+        return;
+    }
+    mySetSelected(id);
     SectionMods m = s->mods;
     if (v) {
         m.mirrorV = !m.mirrorV;
@@ -856,17 +915,20 @@ void DialogSections::myToggleSectionMirror(int args) {
 }
 
 void DialogSections::myFocusShift(int id) {
-    mySelectSection(id);
+    mySetSelected(id);
+    myUpdateWidgets();
     if (myShiftStepsSpin) myShiftStepsSpin->setFocus();
 }
 
 void DialogSections::myFocusCropStart(int id) {
-    mySelectSection(id);
+    mySetSelected(id);
+    myUpdateWidgets();
     if (myCropStartSpin) myCropStartSpin->setFocus();
 }
 
 void DialogSections::myFocusCropEnd(int id) {
-    mySelectSection(id);
+    mySetSelected(id);
+    myUpdateWidgets();
     if (myCropEndSpin) myCropEndSpin->setFocus();
 }
 
@@ -880,6 +942,9 @@ void DialogSections::myColorChanged() {
     float a = (myColA <= 0.0f) ? 1.0f : myColA;
     uint32_t c = ToColor32(myColR, myColG, myColB, a);
     gSectionMan->setSectionColor(mySelectedSectionId, c);
+    for (int id : gSectionMan->getSelection()) {
+        gSectionMan->setSectionColor(id, c);
+    }
     myLoadedColorId = mySelectedSectionId;
     myLoadedColor = c;
 }
@@ -905,7 +970,7 @@ void DialogSections::myCreateBase() {
         if (!used) {
             int id = gSectionMan->createBase(r.beginRow, r.endRow, name);
             if (id > 0) {
-                mySelectedSectionId = id;
+                mySetSelected(id);
                 myLoadedUiId = -2;
                 myLoadedColorId = -2;
                 myUpdateWidgets();
@@ -931,8 +996,9 @@ void DialogSections::myPlaceCopy() {
 void DialogSections::myConfirmPreview() {
     if (!gSectionMan || !gSectionMan->isPreviewing()) return;
     const Section* p = gSectionMan->getPreviewCopy();
-    if (p) mySelectedSectionId = p->groupId;
+    int baseId = p ? p->groupId : -1;
     gSectionMan->previewConfirm();
+    mySetSelected(baseId);
     myLoadedUiId = -2;
     myUpdateWidgets();
 }
@@ -973,7 +1039,11 @@ void DialogSections::myRevertSelected(){
 void DialogSections::myDeleteSelected() {
     if (!gSectionMan || mySelectedSectionId < 0) return;
     if (gSectionMan->isPreviewing()) gSectionMan->previewCancel();
-    gSectionMan->deleteSection(mySelectedSectionId);
+    if (gSectionMan->getSelection().size() > 1) {
+        gSectionMan->deleteSections(gSectionMan->getSelection());
+    } else {
+        gSectionMan->deleteSection(mySelectedSectionId);
+    }
     mySelectedSectionId = -1;
     myLoadedUiId = -2;
     myLoadedColorId = -2;

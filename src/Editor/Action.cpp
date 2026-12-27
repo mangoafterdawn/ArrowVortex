@@ -780,6 +780,22 @@ bool Action::perform(Type action) {
             gView->setCursorToSelection(false);
             break;
         }
+        case CURSOR_PREVIOUS_SECTION: {
+            gView->jumpSection(-1);
+            break;
+        }
+        case CURSOR_NEXT_SECTION: {
+            gView->jumpSection(1);
+            break;
+        }
+        case CURSOR_SECTION_START: {
+            gView->jumpSectionEdge(false);
+            break;
+        }
+        case CURSOR_SECTION_END: {
+            gView->jumpSectionEdge(true);
+            break;
+        }
         case CURSOR_CHART_START: {
             gView->setCursorRow(0);
             break;

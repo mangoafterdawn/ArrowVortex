@@ -389,6 +389,11 @@ struct MenuBarImpl : public Menubar {
         sep(hViewCursor);
         add(hViewCursor, CURSOR_CHART_START, "First beat");
         add(hViewCursor, CURSOR_CHART_END, "Last beat");
+        sep(hViewCursor);
+        add(hViewCursor, CURSOR_PREVIOUS_SECTION, "Previous section");
+        add(hViewCursor, CURSOR_NEXT_SECTION, "Next section");
+        add(hViewCursor, CURSOR_SECTION_START, "Section start");
+        add(hViewCursor, CURSOR_SECTION_END, "Section end");
 
         // View > Statusbar menu.
         myStatusMenu = newMenu();

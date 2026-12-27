@@ -62,6 +62,12 @@ struct Notefield {
                                       bool* outStart) = 0;
     virtual bool getSectionShiftButtonAt(int x, int y, int* outSectionId) = 0;
     virtual void setActiveShiftDrag(int sectionId) = 0;
+
+    /// Section whose title bar is under the point, or -1.
+    virtual int getSectionTitleAt(int x, int y) = 0;
+    /// Section whose area is under the point, 0 if the point is on the
+    /// notefield outside every section, or -1 if it is off the notefield.
+    virtual int getSectionAreaAt(int x, int y) = 0;
 };
 
 extern Notefield* gNotefield;

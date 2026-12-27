@@ -44,6 +44,11 @@ struct View {
     virtual void setSnapType(int type) = 0;
     virtual void setCustomSnap(int snap) = 0;
     virtual int snapRow(int row, SnapDir direction) = 0;
+
+    /// Moves the cursor to the previous (-1) or next (1) section start.
+    virtual void jumpSection(int direction) = 0;
+    /// Moves the cursor to the start or end of the section under it.
+    virtual void jumpSectionEdge(bool toEnd) = 0;
     virtual bool isAlignedToSnap(int row) = 0;
 
     virtual void adjustForPreview(bool enabled) = 0;

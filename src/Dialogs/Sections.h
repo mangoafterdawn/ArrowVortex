@@ -11,6 +11,7 @@
 
 #include <System/System.h>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -67,6 +68,7 @@ class DialogSections : public EditorDialog {
     void myRenameChanged();
     void myColorChanged();
     void mySelectSection(int id);
+    void mySetSelected(int id);
     void myToggleSectionMirror(int args);
     void myFocusShift(int id);
     void myFocusCropStart(int id);
@@ -205,6 +207,8 @@ class DialogSections::GroupList : public WgScrollRegion {
 
     void refresh();
     void setSelected(int id);
+    /// Ids of every row between the two given sections, inclusive.
+    std::set<int> idsBetween(int a, int b) const;
     void onUpdateSize() override;
     void onTick() override;
     void onDraw() override;

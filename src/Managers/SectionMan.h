@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -114,6 +115,25 @@ struct SectionMan {
     virtual void beginMirror(const NoteList& originals, bool horizontal,
                              bool vertical) = 0;
     virtual void endMirror() = 0;
+
+    // Selection, shared by the notefield and the dialog.
+    virtual const std::set<int>& getSelection() const = 0;
+    virtual int getPrimarySelection() const = 0;  // -1 if nothing.
+    virtual bool isSelected(int id) const = 0;
+    virtual void setSelection(const std::set<int>& ids, int primary) = 0;
+    void select(int id) { setSelection({id}, id); }
+    virtual void deleteSections(const std::set<int>& ids) = 0;
+    /// Flips the mirror toggle of every copy in `ids`.
+    virtual void toggleMirror(const std::set<int>& ids, bool vertical) = 0;
+
+    // Moving a copy. Wrap in beginSectionModify/endSectionModify.
+    virtual void moveCopySilent(int sectionId, int newStartRow) = 0;
+    /// True if the move in progress has removed notes that weren't its own.
+    virtual bool moveOverwritesNotes() const = 0;
+
+    // Section clipboard. Both return false if they didn't apply.
+    virtual bool copySelectedSection() = 0;
+    virtual bool pasteSection(int row) = 0;
 
     // Preview.
     virtual void previewPlaceCopy(int baseId, int startRow) = 0;

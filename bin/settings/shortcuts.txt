@@ -183,6 +183,10 @@ CURSOR_SELECTION_START  = ctrl + home
 CURSOR_SELECTION_END    = ctrl + end
 CURSOR_CHART_START      = home
 CURSOR_CHART_END        = end
+CURSOR_PREVIOUS_SECTION = ctrl + page up
+CURSOR_NEXT_SECTION     = ctrl + page down
+CURSOR_SECTION_START    = alt + page up
+CURSOR_SECTION_END      = alt + page down
 
 TOGGLE_STATUS_CHART   =
 TOGGLE_STATUS_SNAP    =

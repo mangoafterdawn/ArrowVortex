@@ -174,6 +174,7 @@ static void OpenSectionsAndSelect(int id, const char* field) {
 }
 
 static void DoSectionButton(const Section& s, int action) {
+    if (s.id != -1 && action != 6) gSectionMan->select(s.id);
     if (action == 6) {
         if (s.id == -1) {
             gSectionMan->previewCancel();
@@ -677,6 +678,57 @@ struct NotefieldImpl : public Notefield {
         return false;
     }
    
+    int getSectionTitleAt(int x, int y) override {
+        if (!gSectionMan || gChart->isClosed()) return -1;
+        int fieldX = 0, fieldW = 0, labelH = 0;
+        GetSectionLayoutBounds(fieldX, fieldW, labelH);
+        if (x < fieldX || x >= fieldX + fieldW) return -1;
+
+        const recti viewRect = gView->getRect();
+        const int viewTop = viewRect.y;
+        const int viewBottom = viewTop + gView->getHeight();
+
+        std::vector<const Section*> secs;
+        for (const Section& s : gSectionMan->getSections()) secs.push_back(&s);
+        std::sort(secs.begin(), secs.end(),
+                  [](const Section* a, const Section* b) {
+                      return a->order > b->order;
+                  });
+        int stickyY = viewTop;
+        const Section* sticky =
+            FindStickySection(secs, viewTop, labelH, &stickyY);
+
+        for (const Section* s : secs) {
+            auto ar = SectionActiveRange(*s);
+            int labelY = std::min(gView->rowToY(ar.first),
+                                  gView->rowToY(ar.first + ar.second));
+            if (s == sticky) {
+                labelY = stickyY;
+            } else if (labelY < viewTop || labelY >= viewBottom) {
+                continue;
+            }
+            if (y >= labelY && y < labelY + labelH) return s->id;
+        }
+        return -1;
+    }
+
+    int getSectionAreaAt(int x, int y) override {
+        if (!gSectionMan || gChart->isClosed()) return -1;
+        int fieldX = 0, fieldW = 0, labelH = 0;
+        GetSectionLayoutBounds(fieldX, fieldW, labelH);
+        if (x < fieldX || x >= fieldX + fieldW) return -1;
+
+        const Section* top = nullptr;
+        for (const Section& s : gSectionMan->getSections()) {
+            auto ar = SectionActiveRange(s);
+            int y0 = gView->rowToY(ar.first);
+            int y1 = gView->rowToY(ar.first + ar.second);
+            if (y < std::min(y0, y1) || y >= std::max(y0, y1)) continue;
+            if (!top || s.order > top->order) top = &s;
+        }
+        return top ? top->id : 0;
+    }
+
     void setActiveShiftDrag(int sectionId) override {
         myShiftDragSectionId = sectionId;
     }
@@ -1490,10 +1542,11 @@ struct NotefieldImpl : public Notefield {
             int yBot = std::min(yMax, viewBottom);
             if (yTop >= yBot) continue;
 
+            bool selected = gSectionMan->isSelected(s->id);
             Draw::fill({fieldX, yTop, fieldW, yBot - yTop},
-                       Color32a(s->color, 10));
+                       Color32a(s->color, selected ? 32 : 10));
 
-            uint32_t border = Color32a(s->color, 30);
+            uint32_t border = Color32a(s->color, selected ? 110 : 30);
             uint32_t handleCol = Color32a(s->color, 100);
             bool startIsTop = (yStart <= yEnd);
 

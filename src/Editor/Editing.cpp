@@ -1249,6 +1249,9 @@ struct EditingImpl : public Editing {
 
             if (out.length() > 0) SetClipboardData(out);
 
+        } else if (!remove && gSectionMan &&
+                   gSectionMan->copySelectedSection()) {
+            return;
         } else {
             std::string time = Str::formatTime(gView->getCursorTime());
             gSystem->setClipboardText(time);
@@ -1257,6 +1260,10 @@ struct EditingImpl : public Editing {
     }
 
     void pasteFromClipboard(bool insert) {
+        if (gSectionMan && gChart->isOpen() &&
+            gSectionMan->pasteSection(gView->getCursorRow())) {
+            return;
+        }
         if (HasClipboardData()) {
             auto clipboard = GetClipboardData();
 

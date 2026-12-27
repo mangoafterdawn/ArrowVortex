@@ -20,6 +20,7 @@
 #include <Simfile/Simfile.h>
 
 #include <System/File.h>
+#include <System/System.h>
 
 #include <algorithm>
 #include <cmath>
@@ -660,6 +661,12 @@ struct SectionManImpl : public SectionMan {
     std::set<int> myMirrorCovered;  // Only filled during a mirror.
     bool myMirrorH = false;
     bool myMirrorV = false;
+    std::set<int> mySelection;
+    int myPrimary = -1;
+    bool myMoveOverwrites = false;
+    Section myClipSection;
+    std::string myClipKey, myClipText;
+    int myClipCounter = 0;
     History::EditId myApplySectionsId = 0;
     History::EditId myApplyMetadataId = 0;
     History::EditId myApplyInsertRowsId = 0;
@@ -712,6 +719,7 @@ struct SectionManImpl : public SectionMan {
         if (changes & (VCM_FILE_CHANGED | VCM_CHART_CHANGED)) {
             if (myPreviewActive) previewCancel();
             if (myModifyActive) endSectionModify(false);
+            setSelection({}, -1);
             myRebuildActive();
             ++myVersion;
         } else if (changes & VCM_CHART_PROPERTIES_CHANGED) {
@@ -1530,6 +1538,199 @@ struct SectionManImpl : public SectionMan {
 
     void endMirror() override { myMirrorCovered.clear(); }
 
+    // ============================================================================================
+    // SectionManImpl :: selection, moving and clipboard.
+
+    const std::set<int>& getSelection() const override { return mySelection; }
+
+    int getPrimarySelection() const override {
+        return findSection(myPrimary) ? myPrimary : -1;
+    }
+
+    bool isSelected(int id) const override { return mySelection.count(id) > 0; }
+
+    void setSelection(const std::set<int>& ids, int primary) override {
+        mySelection.clear();
+        for (int id : ids) {
+            if (findSection(id)) mySelection.insert(id);
+        }
+        if (mySelection.count(primary)) {
+            myPrimary = primary;
+        } else {
+            myPrimary = mySelection.empty() ? -1 : *mySelection.begin();
+        }
+    }
+
+    void deleteSections(const std::set<int>& ids) override {
+        if (!gChart || gChart->isClosed()) return;
+        std::vector<Section> beforeSecs = *myActiveSections;
+        NoteList beforeNotes = mySnapshotNotes();
+
+        // Deleting a base takes its copies with it.
+        auto& secs = *myActiveSections;
+        secs.erase(std::remove_if(secs.begin(), secs.end(),
+                                  [&](const Section& s) {
+                                      return ids.count(s.id) ||
+                                             (!s.isBase &&
+                                              ids.count(s.groupId));
+                                  }),
+                   secs.end());
+        if (secs.size() == beforeSecs.size()) return;
+
+        setSelection({}, -1);
+        myCommitSnapshots(beforeSecs, beforeNotes, secs, beforeNotes,
+                          "Deleted sections");
+        ++myVersion;
+    }
+
+    void toggleMirror(const std::set<int>& ids, bool vertical) override {
+        if (!gChart || gChart->isClosed()) return;
+        std::vector<Section> beforeSecs = *myActiveSections;
+        NoteList beforeNotes = mySnapshotNotes();
+
+        std::vector<std::pair<int, int>> clearRanges;
+        for (Section& s : *myActiveSections) {
+            if (s.isBase || !ids.count(s.id)) continue;
+            clearRanges.push_back(SectionActiveRange(s));
+            bool& flag = vertical ? s.mods.mirrorV : s.mods.mirrorH;
+            flag = !flag;
+        }
+        if (clearRanges.empty()) return;
+
+        myRegenerateAll(true, nullptr, &clearRanges);
+        NoteList afterNotes = mySnapshotNotes();
+        myCommitSnapshots(beforeSecs, beforeNotes, *myActiveSections,
+                          afterNotes, "Mirrored sections");
+        ++myVersion;
+    }
+
+    void moveCopySilent(int sectionId, int newStartRow) override {
+        if (!gChart || gChart->isClosed() || !myModifyActive) return;
+        std::vector<Section> previous = *myActiveSections;
+        *myActiveSections = myModifyBeforeSections;
+        Section* s = myFindMutable(sectionId);
+        if (!s || s->isBase) return;
+
+        auto oldRange = SectionActiveRange(*s);
+        int startRow = std::max(0, newStartRow);
+        if (startRow != s->startRow) {
+            int a = oldRange.first + startRow - s->startRow;
+            int b = a + oldRange.second;
+            if (myOverlapsGroup(s->groupId, a, b, s->id)) {
+                // Stay at the last position that was allowed.
+                *myActiveSections = std::move(previous);
+                return;
+            }
+            s->startRow = startRow;
+            s->order = myNextOrder();  // Moved sections go on top.
+        }
+
+        myMoveOverwrites = false;
+        auto newRange = SectionActiveRange(*s);
+        auto within = [](const Note& n, const std::pair<int, int>& r) {
+            return n.endrow >= r.first && n.row < r.first + r.second;
+        };
+        if (newRange != oldRange) {
+            for (const Note& n : myModifyBeforeNotes) {
+                if (within(n, newRange) && !within(n, oldRange)) {
+                    myMoveOverwrites = true;
+                    break;
+                }
+            }
+        }
+
+        std::vector<std::pair<int, int>> clearRanges = {oldRange};
+        myRegenerateAll(false, &myModifyBeforeNotes, &clearRanges);
+        ++myVersion;
+    }
+
+    bool moveOverwritesNotes() const override { return myMoveOverwrites; }
+
+    bool myOverlapsGroup(int baseId, int begin, int end, int ignoreId) const {
+        for (const Section& s : *myActiveSections) {
+            if (s.isBase || s.groupId != baseId || s.id == ignoreId) continue;
+            auto r = SectionActiveRange(s);
+            if (begin < r.first + r.second && end > r.first) return true;
+        }
+        return false;
+    }
+
+    bool copySelectedSection() override {
+        if (mySelection.size() > 1) {
+            HudWarning("Select a single section to copy it.");
+            return true;
+        }
+        const Section* s = findSection(getPrimarySelection());
+        if (!s) return false;
+        myClipSection = *s;
+        myClipKey = myActiveKey;
+        // Anything else copied later replaces this text, so paste can tell
+        // whether the section is still what's on the clipboard.
+        myClipText = "AVSection:" + std::to_string(++myClipCounter);
+        gSystem->setClipboardText(myClipText);
+        HudNote("Copied section.");
+        return true;
+    }
+
+    bool pasteSection(int row) override {
+        if (myClipText.empty() || gSystem->getClipboardText() != myClipText) {
+            return false;
+        }
+        if (!gChart || gChart->isClosed()) return true;
+
+        const Section& src = myClipSection;
+        int baseId = src.isBase ? src.id : src.groupId;
+        const Section* base = findSection(baseId);
+        if (myClipKey != myActiveKey || !base || !base->isBase) {
+            HudWarning("The copied section's base isn't in this chart.");
+            return true;
+        }
+
+        Section copy;
+        copy.isBase = false;
+        copy.id = myNextId();
+        copy.groupId = baseId;
+        copy.lengthRows = base->lengthRows;
+        copy.color = base->color;
+        copy.order = myNextOrder();
+        if (!src.isBase) {
+            copy.mods = src.mods;
+            copy.alt = src.alt;
+            copy.hasAlt = !copy.alt.empty();
+            copy.copyName = src.copyName;
+        }
+        // The pasted section begins at the cursor, even if it is cropped.
+        copy.startRow = std::max(0, row - copy.mods.cropStart);
+
+        auto r = SectionActiveRange(copy);
+        if (myOverlapsGroup(baseId, r.first, r.first + r.second, copy.id)) {
+            HudWarning("Copy would overlap an existing copy of this group.");
+            return true;
+        }
+        for (const Note& n : gChart->get()->notes) {
+            if (n.endrow >= r.first && n.row < r.first + r.second) {
+                auto answer = gSystem->showMessageDlg(
+                    "Paste section",
+                    "Pasting here will overwrite existing notes. Continue?",
+                    System::T_YES_NO, System::I_WARNING);
+                if (answer != System::R_YES) return true;
+                break;
+            }
+        }
+
+        std::vector<Section> beforeSecs = *myActiveSections;
+        NoteList beforeNotes = mySnapshotNotes();
+        int id = copy.id;
+        myActiveSections->push_back(std::move(copy));
+        myRegenerateAll();
+        NoteList afterNotes = mySnapshotNotes();
+        myCommitSnapshots(beforeSecs, beforeNotes, *myActiveSections,
+                          afterNotes, "Pasted section");
+        select(id);
+        ++myVersion;
+        return true;
+    }
+
     bool handleUserNoteEdit(const NoteEditResult& result,
                             const std::string& description,
                             const NoteList* requested) override {
@@ -1701,6 +1902,7 @@ struct SectionManImpl : public SectionMan {
         std::vector<std::pair<int, int>> clearRanges = {
             SectionActiveRange(*s)};
         s->mods = mods;
+        select(sectionId);
 
         myRegenerateAll(true, nullptr, &clearRanges);
         NoteList afterNotes = mySnapshotNotes();
@@ -1732,6 +1934,8 @@ struct SectionManImpl : public SectionMan {
 
     void beginSectionModify(int sectionId) override {
         myModifyActive = true;
+        myMoveOverwrites = false;
+        select(sectionId);
         myModifyBeforeSections = *myActiveSections;
         myModifyBeforeNotes = mySnapshotNotes();
     }
@@ -1925,7 +2129,7 @@ struct SectionManImpl : public SectionMan {
                 !SectionsEqual(myModifyBeforeSections, *myActiveSections)) {
                 myCommitSnapshots(myModifyBeforeSections, myModifyBeforeNotes,
                                   *myActiveSections, afterNotes,
-                                  "Resized section");
+                                  "Adjusted section");
             }
         }
         myModifyActive = false;

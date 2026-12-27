@@ -125,14 +125,14 @@ void DialogChartProperties::onChanges(int changes) {
 void DialogChartProperties::myCreateChartProperties() {
     AddCollapsibleSection(
         myLayout, mySectionHeaders, "Chart information", 340, [&] {
-            myLayout.row().col(76).col(260);
+            myLayout.row().col(80).col(256);
 
             myStyleList = myLayout.add<WgDroplist>("Chart type");
             myStyleList->value.bind(&myStyle);
             myStyleList->setEnabled(false);
             myStyleList->setTooltip("Game style of the chart");
 
-            myLayout.row().col(76).col(148).col(80).col(24);
+            myLayout.row().col(80).col(148).col(76).col(24);
 
             auto diff = myLayout.add<WgDroplist>("Difficulty");
             diff->value.bind(&myDifficulty);
@@ -154,21 +154,21 @@ void DialogChartProperties::myCreateChartProperties() {
             calc->setTooltip("Estimate the chart difficulty by analyzing the notes");
 
             // Step artist
-            myLayout.row().col(76).col(260);
+            myLayout.row().col(80).col(256);
             WgLineEdit* artist = myLayout.add<WgLineEdit>("Step artist");
             artist->text.bind(&myStepArtist);
             artist->onChange.bind(this,  &DialogChartProperties::mySetStepArtist);
             artist->setTooltip("Author of the chart\n(.ssc writes to #CREDIT, .sm writes to #NOTES)");
 
             // Chart description
-            myLayout.row().col(76).col(260);
+            myLayout.row().col(80).col(256);
             WgLineEdit* chartDesc = myLayout.add<WgLineEdit>("Chart Desc.");
             chartDesc->text.bind(&myChartDescription);
             chartDesc->onChange.bind(this, &DialogChartProperties::mySetChartDescription);
             chartDesc->setTooltip("Chart description\n#DESCRIPTION, .ssc only");
 
             // Chart name
-            myLayout.row().col(76).col(260);
+            myLayout.row().col(80).col(256);
             WgLineEdit* chartName = myLayout.add<WgLineEdit>("Chart name");
             chartName->text.bind(&myChartName);
             chartName->onChange.bind(this, &DialogChartProperties::mySetChartName);
@@ -236,7 +236,7 @@ void DialogChartProperties::myCreateNoteInfo() {
                 myNoteInfo[i] = b;
             }
 
-            myLayout.row().col(162).col(162);
+            myLayout.row().col(158).col(166);
             myNoteDensity = myLayout.add<WgLabel>();
             myStreamMeasureCount = myLayout.add<WgLabel>();
             myPeakDensity = myLayout.add<WgLabel>();

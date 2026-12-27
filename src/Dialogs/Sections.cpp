@@ -418,7 +418,7 @@ void DialogSections::myAddQuantItems(WgDroplist* list) {
 
 void DialogSections::myCreateWidgets() {
     AddCollapsibleSection(
-        myLayout, mySectionHeaders, "Create & Place", 340, [&] {
+        myLayout, mySectionHeaders, "Section Management", 340, [&] {
             myLayout.row().col(118).col(118).col(96);
             myCursorInfo = myLayout.add<WgLabel>();
             myCursorInfo->setAlign(Text::ML);

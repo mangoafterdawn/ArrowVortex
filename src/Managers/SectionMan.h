@@ -106,7 +106,14 @@ struct SectionMan {
     virtual void insertRows(int startRow, int numRows, bool curChartOnly) = 0;
     virtual bool handleUserNoteEdit(
         const NoteEditResult& result,
-        const std::string& description = std::string()) = 0;
+        const std::string& description = std::string(),
+        const NoteList* requested = nullptr) = 0;
+
+    /// Set around a mirror edit, with the notes as they were before it, so
+    /// that fully covered sections can be updated to match.
+    virtual void beginMirror(const NoteList& originals, bool horizontal,
+                             bool vertical) = 0;
+    virtual void endMirror() = 0;
 
     // Preview.
     virtual void previewPlaceCopy(int baseId, int startRow) = 0;

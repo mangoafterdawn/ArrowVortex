@@ -437,7 +437,7 @@ struct ViewImpl : public View, public InputHandler {
                 gSectionMan->endSectionModify(commit && moved);
             }
         }
-        if (gNotefield) gNotefield->setActiveShiftDrag(-1);
+        if (gNotefield) gNotefield->setActiveShiftDrag(0);
         myIsDraggingShift = false;
         myShiftDragSectionId = -1;
         myShiftDragMoved = false;

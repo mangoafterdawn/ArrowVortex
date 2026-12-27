@@ -8,6 +8,7 @@
 #include <Editor/Common.h>
 #include <Editor/Editor.h>
 #include <Editor/History.h>
+#include <Editor/Selection.h>
 
 #include <Managers/ChartMan.h>
 #include <Managers/NoteMan.h>
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <random>
 #include <utility>
 #include <functional>
@@ -279,10 +281,113 @@ static std::vector<Note> ApplySectionPattern(const std::vector<Note>& base,
         }
     }
     for (const AltPatch& ap : alt) {
-        if (ap.isAdd) patched.push_back(ap.note);
+        if (!ap.isAdd) continue;
+        // A local note replaces any base note on the same row and column.
+        patched.erase(std::remove_if(patched.begin(), patched.end(),
+                                     [&](const Note& n) {
+                                         return CompareRowCol(n, ap.note) == 0;
+                                     }),
+                      patched.end());
+        patched.push_back(ap.note);
     }
     std::sort(patched.begin(), patched.end(), LessThanRowCol<Note, Note>);
     return ApplyMods(patched, mods, baseLength, numCols);
+}
+
+static void MirrorCols(Note& n, bool horizontal, bool vertical, int numCols) {
+    if (horizontal) n.col = MirrorCol(static_cast<int>(n.col), true, numCols);
+    if (vertical) n.col = MirrorCol(static_cast<int>(n.col), false, numCols);
+}
+
+// Updates a copy for a mirror that fully covers its base, itself, or both.
+// Local edits are relative to the base, so they mirror with it. The copy's
+// toggles flip when only one of the two is mirrored, which keeps the copy
+// right when it is covered and unchanged when it is not.
+static void MirrorCopy(Section& copy, bool baseCovered, bool copyCovered,
+                       bool horizontal, bool vertical, int numCols) {
+    if (baseCovered) {
+        for (AltPatch& ap : copy.alt) {
+            MirrorCols(ap.note, horizontal, vertical, numCols);
+        }
+    }
+    if (baseCovered != copyCovered) {
+        copy.mods.mirrorH = copy.mods.mirrorH != horizontal;
+        copy.mods.mirrorV = copy.mods.mirrorV != vertical;
+    }
+}
+
+// Recomputes a copy's local edits for the rows (copy-relative) changed by a
+// note edit. `base` must be the base pattern as it is after the edit. Rows that
+// were not edited keep their existing patches, so they keep following the base.
+static std::vector<AltPatch> ReconcileCopyAlt(
+    const std::vector<Note>& base, const std::vector<AltPatch>& oldAlt,
+    const SectionMods& mods, const std::set<int>& editedRows,
+    const std::vector<Note>& actual, int baseLength, int numCols,
+    const std::function<bool(int)>& ownsRow) {
+    // If the edit reached this copy, rows holding local edits are compared as
+    // well. A locally deleted note leaves nothing to select, and would
+    // otherwise come back when the base changes on that row.
+    std::set<int> rows = editedRows;
+    if (!editedRows.empty()) {
+        for (const AltPatch& ap : oldAlt) {
+            auto shown = ApplyMods({ap.note}, mods, baseLength, numCols);
+            if (!shown.empty() && ownsRow(shown.front().row)) {
+                rows.insert(shown.front().row);
+            }
+        }
+    }
+
+    std::vector<AltPatch> newAlt;
+    for (const AltPatch& ap : oldAlt) {
+        // Patches hidden by shift/crop are kept too.
+        auto shown = ApplyMods({ap.note}, mods, baseLength, numCols);
+        if (shown.empty() || !rows.count(shown.front().row)) {
+            newAlt.push_back(ap);
+        }
+    }
+
+    std::vector<ModdedNote> expected;
+    for (const ModdedNote& mn :
+         ApplyModsIndexed(base, mods, baseLength, numCols)) {
+        if (rows.count(mn.note.row)) expected.push_back(mn);
+    }
+    std::sort(expected.begin(), expected.end(),
+              [](const ModdedNote& a, const ModdedNote& b) {
+                  return LessThanRowCol(a.note, b.note);
+              });
+
+    std::vector<Note> edited;
+    for (const Note& n : actual) {
+        if (rows.count(n.row)) edited.push_back(n);
+    }
+    std::sort(edited.begin(), edited.end(), LessThanRowCol<Note, Note>);
+
+    auto pushRemoval = [&](const ModdedNote& mn) {
+        newAlt.push_back({false, base[mn.baseIndex]});
+    };
+    auto pushAdd = [&](const Note& n) {
+        newAlt.push_back({true, InverseNoteMods(n, mods, numCols)});
+    };
+
+    size_t ei = 0, ai = 0;
+    while (ei < expected.size() && ai < edited.size()) {
+        int cmp = CompareRowCol(expected[ei].note, edited[ai]);
+        if (cmp < 0) {
+            pushRemoval(expected[ei++]);
+        } else if (cmp > 0) {
+            pushAdd(edited[ai++]);
+        } else {
+            if (!NotesMatch(expected[ei].note, edited[ai])) {
+                pushRemoval(expected[ei]);
+                pushAdd(edited[ai]);
+            }
+            ++ei;
+            ++ai;
+        }
+    }
+    while (ei < expected.size()) pushRemoval(expected[ei++]);
+    while (ai < edited.size()) pushAdd(edited[ai++]);
+    return newAlt;
 }
 
 static void ShiftNotesForInsert(std::vector<Note>& notes, int relStart,
@@ -552,6 +657,9 @@ struct SectionManImpl : public SectionMan {
     std::string myActiveKey;
     uint64_t myVersion = 1;
     bool myInSectionOp = false;
+    std::set<int> myMirrorCovered;  // Only filled during a mirror.
+    bool myMirrorH = false;
+    bool myMirrorV = false;
     History::EditId myApplySectionsId = 0;
     History::EditId myApplyMetadataId = 0;
     History::EditId myApplyInsertRowsId = 0;
@@ -1310,114 +1418,121 @@ struct SectionManImpl : public SectionMan {
     // ============================================================================================
     // SectionManImpl :: user note editing & reconciliation.
 
-    void myReconcileFromChart() {
+    void myReconcileFromChart(const NoteEditResult& result,
+                              const NoteList* requested) {
         if (!gNotes || !gStyle || myActiveSections->empty()) return;
         const Chart* chart = gChart ? gChart->get() : nullptr;
         if (!chart) return;
         int numCols = gStyle->getNumCols();
 
-        std::map<int, std::vector<Note>> origPatterns;
-        for (const Section& s : *myActiveSections) {
-            if (s.isBase) origPatterns[s.id] = s.pattern;
+        // Bases go first: copies are compared against the updated patterns, so
+        // that editing a base and its copy at once isn't applied twice.
+        for (Section& s : *myActiveSections) {
+            if (!s.isBase) continue;
+            if (myMirrorCovered.count(s.id)) {
+                // Also covers notes hidden under a copy, which the rebuild
+                // below keeps from the old pattern.
+                for (Note& n : s.pattern) {
+                    MirrorCols(n, myMirrorH, myMirrorV, numCols);
+                }
+                std::sort(s.pattern.begin(), s.pattern.end(),
+                          LessThanRowCol<Note, Note>);
+            }
+            myRebuildBasePattern(s, chart->notes, *myActiveSections);
         }
 
-        auto ownedBy = [&](const Section& s, int row) {
-            const Section* own = myOwnerAtRow(row);
-            return own && own->id == s.id;
-        };
-
         for (Section& s : *myActiveSections) {
-            if (s.isBase) {
-                myRebuildBasePattern(s, chart->notes, *myActiveSections);
-            } else {
-                auto it = origPatterns.find(s.groupId);
-                if (it == origPatterns.end()) continue;
-                const Section* base = findSection(s.groupId);
-                if (!base || !base->isBase) continue;
+            if (s.isBase) continue;
+            const Section* base = findSection(s.groupId);
+            if (!base || !base->isBase) continue;
 
-                // Preserve existing alt patches hidden by shift/crop so
-                // editing inside the visible region doesn't erase them.
-                std::vector<AltPatch> newAlt;
-                for (const AltPatch& ap : s.alt) {
-                    if (ApplyMods({ap.note}, s.mods, base->lengthRows, numCols)
-                            .empty()) {
-                        newAlt.push_back(ap);
-                    }
+            auto r = SectionActiveRange(s);
+            auto owned = [&](int row) {
+                if (row < r.first || row >= r.first + r.second) return false;
+                const Section* own = myOwnerAtRow(row);
+                return own && own->id == s.id;
+            };
+
+            bool baseCovered = myMirrorCovered.count(s.groupId) > 0;
+            bool copyCovered = myMirrorCovered.count(s.id) > 0;
+
+            std::set<int> editedRows;
+            if (baseCovered || copyCovered) {
+                MirrorCopy(s, baseCovered, copyCovered, myMirrorH, myMirrorV,
+                           numCols);
+                // Compare every row, so the copy ends up matching the chart.
+                for (int row = r.first; row < r.first + r.second; ++row) {
+                    if (owned(row)) editedRows.insert(row - s.startRow);
                 }
-
-                auto expected = ApplyModsIndexed(it->second, s.mods,
-                                                 base->lengthRows, numCols);
-                std::sort(expected.begin(), expected.end(),
-                          [](const ModdedNote& a, const ModdedNote& b) {
-                              return LessThanRowCol(a.note, b.note);
-                          });
-
-                auto r = SectionActiveRange(s);
-                int arStart = r.first;
-                int arEnd = r.first + r.second;
-
-                std::vector<Note> actualOwned;
-                for (const Note& n : chart->notes) {
-                    if (n.row >= arStart && n.row < arEnd &&
-                        ownedBy(s, n.row)) {
-                        Note rel = n;
-                        rel.row -= s.startRow;
-                        rel.endrow -= s.startRow;
-                        actualOwned.push_back(rel);
-                    }
-                }
-                std::sort(actualOwned.begin(), actualOwned.end(),
-                          LessThanRowCol<Note, Note>);
-
-                auto pushRemoval = [&](const ModdedNote& mn) {
-                    if (mn.baseIndex >= 0 &&
-                        mn.baseIndex < static_cast<int>(it->second.size())) {
-                        newAlt.push_back({false, it->second[mn.baseIndex]});
-                    } else {
-                        newAlt.push_back(
-                            {false, InverseNoteMods(mn.note, s.mods, numCols)});
-                    }
-                };
-
-                size_t ei = 0, ai = 0;
-                while (ei < expected.size() && ai < actualOwned.size()) {
-                    int cmp = CompareRowCol(expected[ei].note, actualOwned[ai]);
-                    if (cmp < 0) {
-                        pushRemoval(expected[ei++]);
-                    } else if (cmp > 0) {
-                        newAlt.push_back(
-                            {true,
-                             InverseNoteMods(actualOwned[ai++], s.mods,
-                                             numCols)});
-                    } else {
-                        if (!NotesMatch(expected[ei].note, actualOwned[ai])) {
-                            pushRemoval(expected[ei]);
-                            newAlt.push_back(
-                                {true,
-                                 InverseNoteMods(actualOwned[ai], s.mods,
-                                                 numCols)});
-                        }
-                        ++ei;
-                        ++ai;
-                    }
-                }
-                while (ei < expected.size()) {
-                    pushRemoval(expected[ei++]);
-                }
-                while (ai < actualOwned.size()) {
-                    newAlt.push_back(
-                        {true,
-                         InverseNoteMods(actualOwned[ai++], s.mods, numCols)});
-                }
-
-                s.alt = std::move(newAlt);
-                s.hasAlt = !s.alt.empty();
             }
+            // `requested` also lists notes the edit left as they were (such
+            // as a jump that mirrors onto itself), which still count.
+            for (const NoteList* list :
+                 {&result.add, &result.rem, requested}) {
+                if (!list) continue;
+                for (const Note& n : *list) {
+                    if (owned(n.row)) editedRows.insert(n.row - s.startRow);
+                }
+            }
+
+            std::vector<Note> actual;
+            for (const Note& n : chart->notes) {
+                if (!owned(n.row)) continue;
+                Note rel = n;
+                rel.row -= s.startRow;
+                rel.endrow -= s.startRow;
+                actual.push_back(rel);
+            }
+
+            s.alt = ReconcileCopyAlt(base->pattern, s.alt, s.mods, editedRows,
+                                     actual, base->lengthRows, numCols,
+                                     [&](int row) {
+                                         return owned(s.startRow + row);
+                                     });
+            s.hasAlt = !s.alt.empty();
         }
     }
 
+    void beginMirror(const NoteList& originals, bool horizontal,
+                     bool vertical) override {
+        endMirror();
+        const Chart* chart = gChart ? gChart->get() : nullptr;
+        if (!chart) return;
+        myMirrorH = horizontal;
+        myMirrorV = vertical;
+
+        auto selected = [&](const Note& n) {
+            return std::binary_search(originals.begin(), originals.end(), n,
+                                      LessThanRowCol<Note, Note>);
+        };
+        SelectionRegion region = gSelection->getSelectedRegion();
+
+        // A section is covered when the selected region spans it, or when all
+        // of its notes are selected.
+        for (const Section& s : *myActiveSections) {
+            auto r = SectionActiveRange(s);
+            if (r.second <= 0) continue;
+            int last = r.first + r.second - 1;
+            bool covered = !region.isEmpty() && region.beginRow <= r.first &&
+                           region.endRow >= last;
+            if (!covered) {
+                int numNotes = 0, numSelected = 0;
+                for (const Note& n : chart->notes) {
+                    if (n.row < r.first || n.row > last) continue;
+                    ++numNotes;
+                    if (selected(n)) ++numSelected;
+                }
+                covered = numNotes > 0 && numNotes == numSelected;
+            }
+            if (covered) myMirrorCovered.insert(s.id);
+        }
+    }
+
+    void endMirror() override { myMirrorCovered.clear(); }
+
     bool handleUserNoteEdit(const NoteEditResult& result,
-                            const std::string& description) override {
+                            const std::string& description,
+                            const NoteList* requested) override {
         if (myInSectionOp) return false;
         if (!gChart || gChart->isClosed() || myActiveSections->empty()) {
             return false;
@@ -1436,7 +1551,11 @@ struct SectionManImpl : public SectionMan {
         };
         checkList(result.add);
         if (!intersects) checkList(result.rem);
-        if (!intersects) return false;
+        // Mirroring a base can flip copies that hold none of the notes.
+        if (!intersects && (myMirrorCovered.empty() ||
+                            result.add.size() + result.rem.size() == 0)) {
+            return false;
+        }
 
         std::vector<Section> beforeSecs = *myActiveSections;
         NoteList beforeNotes = mySnapshotNotes();
@@ -1446,7 +1565,7 @@ struct SectionManImpl : public SectionMan {
 
         myInSectionOp = true;
         gNotes->applySilent(silent);
-        myReconcileFromChart();
+        myReconcileFromChart(result, requested);
         myRegenerateAll(false);
         myInSectionOp = false;
 

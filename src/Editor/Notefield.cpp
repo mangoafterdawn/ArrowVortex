@@ -350,7 +350,7 @@ struct NotefieldImpl : public Notefield {
     uint32_t mySongBgColor;
     int myBgBrightness;
     int myScale;
-    int myShiftDragSectionId = -1;
+    int myShiftDragSectionId = 0;  // 0 = none; -1 is the preview.
 
     int myColX[SIM_MAX_COLUMNS], myCX, myX, myY, myW;
     double myFirstVisibleTor, myLastVisibleTor;
@@ -736,6 +736,7 @@ struct NotefieldImpl : public Notefield {
             drawSections();
             const Section* preview = gSectionMan->getPreviewCopy();
             if (preview) drawPreviewSection(*preview);
+            drawSectionLabels();
         }
         drawSnapDiamonds();
 
@@ -1252,7 +1253,9 @@ struct NotefieldImpl : public Notefield {
         }
         int titleW = std::max(4, rightLimit - titleX);
 
-        std::string title = gSectionMan->getDisplayName(s.id);
+        // The preview copy isn't stored yet, so it takes its base's name.
+        std::string title =
+            gSectionMan->getDisplayName(s.id == -1 ? s.groupId : s.id);
         TextStyle ts;
         ts.textColor = Colors::white;
         ts.textFlags = Text::ELLIPSES;
@@ -1513,6 +1516,27 @@ struct NotefieldImpl : public Notefield {
                 drawSectionHandle(handleXR, yEnd, hc, !startIsTop, true);
             }
         }
+
+    }
+
+    // Drawn after the preview fill, and includes the preview copy so that its
+    // title and buttons show up where the click handlers expect them.
+    void drawSectionLabels() {
+        if (!gSectionMan || gChart->isClosed()) return;
+
+        const recti viewRect = gView->getRect();
+        const int viewTop = viewRect.y;
+        const int viewBottom = viewTop + gView->getHeight();
+
+        int fieldX = 0, fieldW = 0, labelH = 0;
+        GetSectionLayoutBounds(fieldX, fieldW, labelH);
+
+        std::vector<const Section*> sorted;
+        GatherSectionsWithPreview(sorted);
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const Section* a, const Section* b) {
+                      return a->order < b->order;
+                  });
 
         int stickyY = viewTop;
         const Section* stickySec =

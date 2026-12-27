@@ -685,7 +685,7 @@ struct NotesManImpl : public NotesMan {
         NoteEditResult result;
         myChart->notes.prepareEdit(edit, result, clearRegion);
 
-        if (gSectionMan && gSectionMan->handleUserNoteEdit(result)) {
+        if (gSectionMan && gSectionMan->handleUserNoteEdit(result, {}, &edit.add)) {
             return;
         }
 

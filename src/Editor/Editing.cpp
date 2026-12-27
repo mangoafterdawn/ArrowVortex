@@ -730,7 +730,12 @@ struct EditingImpl : public Editing {
             {"Vertically mirrored %1 note.", "Vertically mirrored %1 notes."},
             {"Fully mirrored %1 note.", "Fully mirrored %1 notes."},
         };
+        if (gSectionMan) {
+            gSectionMan->beginMirror(edit.rem, type != MIRROR_V,
+                                     type != MIRROR_H);
+        }
         gNotes->modify(edit, false, descs + type);
+        if (gSectionMan) gSectionMan->endMirror();
 
         // Reselect the mirrored notes.
         gNotes->select(SELECT_SET, edit.add.begin(), edit.rem.size(), true);

@@ -482,25 +482,25 @@ void DialogSections::myAddQuantItems(WgDroplist* list) {
 
 void DialogSections::myCreateWidgets() {
     AddCollapsibleSection(
-        myLayout, mySectionHeaders, "Create & Place", 340, [&] {
+        myLayout, mySectionHeaders, "Manage sections", 340, [&] {
             myLayout.row().col(110).col(110).col(110);
             myCreateBaseBtn = myLayout.add<WgButton>();
-            myCreateBaseBtn->text.set("Create Base");
+            myCreateBaseBtn->text.set("Create base");
             myCreateBaseBtn->onPress.bind(this, &DialogSections::myCreateBase);
             myCreateLabelBtn = myLayout.add<WgButton>();
-            myCreateLabelBtn->text.set("Create Label");
+            myCreateLabelBtn->text.set("Create label");
             myCreateLabelBtn->onPress.bind(this,
                                            &DialogSections::myCreateLabel);
             myPlaceCopyBtn = myLayout.add<WgButton>();
-            myPlaceCopyBtn->text.set("Place Copy");
+            myPlaceCopyBtn->text.set("Place copy");
             myPlaceCopyBtn->onPress.bind(this, &DialogSections::myPlaceCopy);
             
             myLayout.row().col(168).col(168);
             myConfirmBtn = myLayout.add<WgButton>();
-            myConfirmBtn->text.set("Confirm Preview");
+            myConfirmBtn->text.set("Confirm preview");
             myConfirmBtn->onPress.bind(this, &DialogSections::myConfirmPreview);
             myCancelBtn = myLayout.add<WgButton>();
-            myCancelBtn->text.set("Cancel Preview");
+            myCancelBtn->text.set("Cancel preview");
             myCancelBtn->onPress.bind(this, &DialogSections::myCancelPreview);
             
         });
@@ -534,7 +534,7 @@ void DialogSections::myCreateWidgets() {
         myDeleteBtn=myLayout.add<WgButton>(); myDeleteBtn->text.set("{g:trash}");
         myDeleteBtn->setTooltip("Delete selected");
         myDeleteBtn->onPress.bind(this,&DialogSections::myDeleteSelected);
-        myRevertBtn=myLayout.add<WgButton>(); myRevertBtn->text.set("Revert Section");
+        myRevertBtn=myLayout.add<WgButton>(); myRevertBtn->text.set("Revert section");
         myRevertBtn->onPress.bind(this,&DialogSections::myRevertSelected);
     });
 
@@ -739,7 +739,7 @@ void DialogSections::myUpdateWidgets() {
             }
         }
         myRevertBtn->setEnabled(canRevert);
-        myRevertBtn->text.set(hasSel ? "Revert Selected" : "Revert Section");
+        myRevertBtn->text.set(hasSel ? "Revert selected" : "Revert section");
     }
 
     const Section* t = myTargetSection();

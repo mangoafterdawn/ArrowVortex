@@ -20,6 +20,7 @@ class DialogSongProperties : public EditorDialog {
     void onChanges(int changes) override;
 
     void onSetPreview();
+    void onOpenFolder();
     void onPlayPreview();
 
     void onFindMusic(bool open);

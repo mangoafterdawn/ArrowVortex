@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <Dialogs/SongProperties.h>
 
 #include <Core/StringUtils.h>
@@ -237,6 +240,12 @@ void DialogSongProperties::myCreateWidgets() {
         findCDTitle->onPress.bind(this, &DialogSongProperties::onFindCdTitle, true);
         findCDTitle->text.set("{g:folder}");
         findCDTitle->setTooltip("Select a cdtitle file directly");
+
+        myLayout.row().col(418);
+        auto openFolder = myLayout.add<WgButton>();
+        openFolder->onPress.bind(this, &DialogSongProperties::onOpenFolder);
+        openFolder->text.set("{g:folder} Open simfile folder");
+        openFolder->setTooltip("Show the simfile's folder in your file manager");
     });
 
     // Preview
@@ -283,6 +292,27 @@ void DialogSongProperties::myCreateWidgets() {
         myBpmTypeList->onChange.bind(this, &DialogSongProperties::mySetDisplayBpm);
         myBpmTypeList->setTooltip("Determines how the BPM preview is displayed");
     });
+}
+
+void DialogSongProperties::onOpenFolder() {
+    if (!gSimfile->isOpen()) {
+        HudWarning("Open a simfile first.");
+        return;
+    }
+    // Build a file:// address, escaping anything an address can't hold.
+    std::string path = gSimfile->getDir();
+    std::replace(path.begin(), path.end(), '\\', '/');
+    std::string url = "file://";
+    if (path.empty() || path[0] != '/') url += '/';
+    const char* hex = "0123456789ABCDEF";
+    for (unsigned char c : path) {
+        if (std::isalnum(c) || std::strchr("/-_.~:", c)) {
+            url += static_cast<char>(c);
+        } else {
+            url += {'%', hex[c >> 4], hex[c & 15]};
+        }
+    }
+    gSystem->openWebpage(url);
 }
 
 void DialogSongProperties::myUpdateWidgets() {

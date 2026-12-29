@@ -553,13 +553,13 @@ void DialogChartProperties::GraphWidget::buildCandlePolygon(
         {scaleWidth,
          (densities.back() > 0.0) ? densityToY(densities.back()) : height_});
 
-    int edgeHalf = std::max(1, gSystem->applyScaleFactor(1));
     for (size_t i = 0; i + 1 < pts.size(); ++i) {
         int x0 = pts[i].x;
         int y0 = pts[i].y;
         int x1 = pts[i + 1].x;
         int y1 = pts[i + 1].y;
         if (y0 >= height_ && y1 >= height_) continue;
+        out.line.insert(out.line.end(), {x0, y0, x1, y1});
 
         uint32_t fb = static_cast<uint32_t>(out.fillPos.size() / 2);
         out.fillPos.insert(out.fillPos.end(),
@@ -568,16 +568,7 @@ void DialogChartProperties::GraphWidget::buildCandlePolygon(
             out.fillIndices.end(),
             {fb + 0, fb + 1, fb + 2, fb + 0, fb + 2, fb + 3});
 
-        int yt0 = std::max(0, y0 - edgeHalf);
-        int yt1 = std::max(0, y1 - edgeHalf);
-        int yb0 = std::min(height_, y0 + edgeHalf);
-        int yb1 = std::min(height_, y1 + edgeHalf);
-        uint32_t eb = static_cast<uint32_t>(out.edgePos.size() / 2);
-        out.edgePos.insert(out.edgePos.end(),
-                           {x0, yt0, x1, yt1, x1, yb1, x0, yb0});
-        out.edgeIndices.insert(
-            out.edgeIndices.end(),
-            {eb + 0, eb + 1, eb + 2, eb + 0, eb + 2, eb + 3});
+
     }
 }
 
@@ -599,11 +590,51 @@ void DialogChartProperties::GraphWidget::drawPolyMesh(const PolyMesh& mesh,
                            pos.data());
     };
     draw(mesh.fillPos, mesh.fillIndices, fillCol);
-    draw(mesh.edgePos, mesh.edgeIndices, edgeCol);
+
+    // The line is drawn as a solid core with a soft fringe on each side, which
+    // smooths its edges. Each segment is just three quads.
+    if (mesh.line.empty()) return;
+    const float half = std::max(1, gSystem->applyScaleFactor(1)) * 0.5f;
+    const float soft = 1.0f;
+    const uint32_t clear = Color32a(edgeCol, 0);
+    std::vector<int> pos;
+    std::vector<uint32_t> cols;
+    for (size_t i = 0; i + 3 < mesh.line.size(); i += 4) {
+        float x0 = static_cast<float>(mesh.line[i]);
+        float y0 = static_cast<float>(mesh.line[i + 1]);
+        float x1 = static_cast<float>(mesh.line[i + 2]);
+        float y1 = static_cast<float>(mesh.line[i + 3]);
+        float dx = x1 - x0, dy = y1 - y0;
+        float len = std::sqrt(dx * dx + dy * dy);
+        if (len <= 0.0f) continue;
+        float nx = -dy / len, ny = dx / len;  // Unit normal.
+        auto quad = [&](float from, float to, uint32_t a, uint32_t b) {
+            auto push = [&](float x, float y, float d, uint32_t c) {
+                pos.push_back(rect_.x +
+                              static_cast<int>(std::lround(x + nx * d)));
+                pos.push_back(rect_.y +
+                              static_cast<int>(std::lround(y + ny * d)));
+                cols.push_back(c);
+            };
+            push(x0, y0, from, a);
+            push(x1, y1, from, a);
+            push(x0, y0, to, b);
+            push(x1, y1, to, b);
+        };
+        quad(-half - soft, -half, clear, edgeCol);
+        quad(-half, half, edgeCol, edgeCol);
+        quad(half, half + soft, edgeCol, clear);
+    }
+    if (cols.empty()) return;
+    Renderer::resetColor();
+    Renderer::unbindTexture();
+    Renderer::bindShader(Renderer::SH_COLOR);
+    Renderer::drawQuads(static_cast<int>(cols.size() / 4), pos.data(),
+                        cols.data());
 }
 
 void DialogChartProperties::GraphWidget::updateGraph() {
-    fill_commands.clear();
+    columns.clear();
     myCandleMeshCombined.clear();
     myCandleMeshLeft.clear();
     myCandleMeshRight.clear();
@@ -651,28 +682,30 @@ void DialogChartProperties::GraphWidget::updateGraph() {
     if (peak <= 0.0 || endTime <= 0.0) return;
 
     int scale_width = gSystem->applyScaleFactor(width_);
-    slices = 1;
-    for (int i = 0; i < buckets; i += slices) {
-        slices = 1;
-        int x = static_cast<int>(measure_time(i) / endTime * scale_width);
-        int notes = data[i];
-        while (delta_measure_time(i, slices + 1) <= endTime / scale_width &&
-               delta_measure_time(i, slices + 1) <= 30.f &&
-               i + slices < buckets) {
-            notes += data[i + slices];
-            slices++;
+
+    // Supersampled: each pixel is split into narrow slices, which are drawn as
+    // coverage. A break shorter than a pixel then fades that pixel instead of
+    // disappearing.
+    const int numSlices = std::max(0, scale_width) * NPS_SAMPLES;
+    std::vector<double> colNotes(numSlices, 0.0);
+    const double pxPerSec = numSlices / endTime;  // Slices per second.
+    for (int i = 0; i < buckets; ++i) {
+        const double a = measure_time(i) * pxPerSec;
+        const double b = measure_time(i + 1) * pxPerSec;
+        if (data[i] <= 0 || b <= a) continue;
+        const int first = std::max(0, static_cast<int>(std::floor(a)));
+        const int last =
+            std::min(numSlices, static_cast<int>(std::ceil(b)));
+        for (int x = first; x < last; ++x) {
+            const double overlap = std::min(b, x + 1.0) - std::max(a, 1.0 * x);
+            if (overlap > 0.0) colNotes[x] += data[i] * overlap / (b - a);
         }
-        if (notes <= 0) continue;
-        int h = std::min(
-            height_,
-            static_cast<int>(std::round(notes / delta_measure_time(i, slices) /
-                                        peak * height_)));
-        int w = static_cast<int>(measure_time(i + slices) / endTime *
-                                 scale_width) -
-                x;
-        int y = height_ - h;
-        if (w <= 0 || h <= 0) continue;
-        fill_commands.push_back({x, y, w, h});
+    }
+    columns.resize(colNotes.size());
+    for (size_t x = 0; x < colNotes.size(); ++x) {
+        const double nps = colNotes[x] * pxPerSec;
+        columns[x] = static_cast<float>(
+            std::min<double>(height_, nps / peak * height_));
     }
 
     if (!myShowCandles || gChart->isClosed()) return;
@@ -722,6 +755,66 @@ void DialogChartProperties::GraphWidget::updateGraph() {
     }
 }
 
+// Clicking or dragging on the graph seeks to that time.
+void DialogChartProperties::GraphWidget::onMousePress(MousePress& evt) {
+    if (!isMouseOver()) return;
+    if (evt.button == Mouse::LMB && !evt.handled) startCapturingMouse();
+    evt.handled = true;
+}
+
+void DialogChartProperties::GraphWidget::onMouseRelease(MouseRelease& evt) {
+    stopCapturingMouse();
+}
+
+void DialogChartProperties::GraphWidget::onTick() {
+    GuiWidget::onTick();
+    if (!isCapturingMouse() || gNotes->empty() || endTime <= 0.0) return;
+    int scaleWidth = std::max(1, gSystem->applyScaleFactor(width_));
+    double f = static_cast<double>(gui_->getMousePos().x - rect_.x) /
+               static_cast<double>(scaleWidth);
+    gView->setCursorTime(std::clamp(f, 0.0, 1.0) * endTime);
+}
+
+// The note density as an anti-aliased shape. A pixel's opacity is the share of
+// its area that the slices inside it cover.
+void DialogChartProperties::GraphWidget::drawNpsArea() {
+    const uint32_t fill = Color32(80, 80, 80, 255);
+    auto batch = Renderer::batchC();
+    const int width = static_cast<int>(columns.size()) / NPS_SAMPLES;
+    for (int i = 0; i < width; ++i) {
+        float h[NPS_SAMPLES];
+        std::copy_n(columns.begin() + i * NPS_SAMPLES, NPS_SAMPLES, h);
+        std::sort(h, h + NPS_SAMPLES);
+
+        const int x = rect_.x + i;
+        const int bottom = rect_.y + height_;
+        const int solid = static_cast<int>(h[0]);  // Covered by every slice.
+        const int top = static_cast<int>(std::ceil(h[NPS_SAMPLES - 1]));
+        if (solid > 0) {
+            Draw::fill(&batch, {x, bottom - solid, 1, solid}, fill);
+        }
+
+        // Rows above that, merging neighbours of equal opacity.
+        int runStart = solid, runAlpha = 0;
+        for (int row = solid; row <= top; ++row) {
+            float covered = 0.0f;
+            for (float v : h) {
+                covered += std::clamp(v - static_cast<float>(row), 0.0f, 1.0f);
+            }
+            const int alpha =
+                static_cast<int>(std::lround(covered * 255.0f / NPS_SAMPLES));
+            if (alpha == runAlpha) continue;
+            if (runAlpha > 0) {
+                Draw::fill(&batch, {x, bottom - row, 1, row - runStart},
+                           Color32a(fill, runAlpha));
+            }
+            runStart = row;
+            runAlpha = alpha;
+        }
+    }
+    batch.flush();
+}
+
 void DialogChartProperties::GraphWidget::onDraw() {
     if (gNotes->empty() || peak <= 0.0) {
         Draw::fill(rect_, Color32(20, 20, 20, 255));
@@ -736,11 +829,8 @@ void DialogChartProperties::GraphWidget::onDraw() {
 
     auto batch = Renderer::batchC();
     Draw::fill(&batch, rect_, Color32(20, 20, 20, 255));
-    for (auto r : fill_commands) {
-        Draw::fill(&batch, {r.x + rect_.x, r.y + rect_.y, r.w, r.h},
-                   Color32(80, 80, 80, 255));
-    }
     batch.flush();
+    drawNpsArea();
 
     if (myShowCandles) {
         if (mySplitLR) {

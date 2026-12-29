@@ -119,6 +119,10 @@ class DialogChartProperties::GraphWidget : public GuiWidget {
     void setSplitCandlesLR(bool split);
     void updateGraph();
     void onDraw() override;
+    void onTick() override;
+    void onMousePress(MousePress& evt) override;
+    void onMouseRelease(MouseRelease& evt) override;
+    void drawNpsArea();
     double peakNps();
 
    private:
@@ -127,12 +131,14 @@ class DialogChartProperties::GraphWidget : public GuiWidget {
         std::vector<uint32_t> fillIndices;
         std::vector<int> edgePos;
         std::vector<uint32_t> edgeIndices;
+        std::vector<int> line;  // x, y points along the top of the area.
 
         void clear() {
             fillPos.clear();
             fillIndices.clear();
             edgePos.clear();
             edgeIndices.clear();
+            line.clear();
         }
     };
 
@@ -144,7 +150,8 @@ class DialogChartProperties::GraphWidget : public GuiWidget {
     bool myShowCandles = true;
     bool mySplitLR = false;
     std::vector<int> data;
-    std::vector<Vortex::recti> fill_commands;
+    static constexpr int NPS_SAMPLES = 8;  // Slices per pixel column.
+    std::vector<float> columns;            // NPS area height per slice.
     PolyMesh myCandleMeshCombined;
     PolyMesh myCandleMeshLeft;
     PolyMesh myCandleMeshRight;

@@ -780,6 +780,10 @@ bool Action::perform(Type action) {
             gView->setCursorToSelection(false);
             break;
         }
+        case TOGGLE_FREEFORM_SELECTION: {
+            gSelection->toggleFreeformSelection();
+            break;
+        }
         case CURSOR_PREVIOUS_SECTION: {
             gView->jumpSection(-1);
             break;

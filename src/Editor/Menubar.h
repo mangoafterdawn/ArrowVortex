@@ -35,6 +35,7 @@ struct Menubar : public InputHandler {
         TEMPO_EDIT_ANCHOR,
 
         SELECTION_TEMPO_EDITOR,
+        SELECTION_FREEFORM,
 
         SELECT_DENSITY,
 

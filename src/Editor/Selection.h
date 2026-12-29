@@ -58,6 +58,10 @@ struct Selection : public InputHandler {
     // Setting toggles
     virtual void toggleTempoEditor() = 0;
     virtual bool getTempoEditor() = 0;
+
+    /// When off, only one of region, notes or timing events can be selected.
+    virtual void toggleFreeformSelection() = 0;
+    virtual bool getFreeformSelection() = 0;
 };
 
 extern Selection* gSelection;

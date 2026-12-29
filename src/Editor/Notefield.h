@@ -65,6 +65,9 @@ struct Notefield {
 
     /// Section whose title bar is under the point, or -1.
     virtual int getSectionTitleAt(int x, int y) = 0;
+    /// Button on the selected region under the point: 0 none,
+    /// 1 mirror horizontally, 2 mirror vertically, 3 shift.
+    virtual int getRegionButtonAt(int x, int y) = 0;
     /// Section whose area is under the point, 0 if the point is on the
     /// notefield outside every section, or -1 if it is off the notefield.
     virtual int getSectionAreaAt(int x, int y) = 0;

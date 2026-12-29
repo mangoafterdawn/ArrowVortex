@@ -130,6 +130,7 @@ struct MenuBarImpl : public Menubar {
         sep(hEdit);
         add(hEdit, SELECT_ALL, "Select all\tCtrl+A");
         add(hEdit, SELECT_REGION, "Select region");
+        add(hEdit, TOGGLE_FREEFORM_SELECTION, "Freeform selection");
         sep(hEdit);
         add(hEdit, TOGGLE_JUMP_TO_NEXT_NOTE, "Enable jump to next note");
         add(hEdit, TOGGLE_UNDO_REDO_JUMP, "Enable undo/redo jump");
@@ -543,6 +544,10 @@ struct MenuBarImpl : public Menubar {
         myUpdateFunctions[SELECTION_TEMPO_EDITOR] = [] {
             MENU->myTempoMenu->setChecked(SELECTION_TOGGLE_TEMPO_EDITOR,
                                           gSelection->getTempoEditor());
+        };
+        myUpdateFunctions[SELECTION_FREEFORM] = [] {
+            MENU->myEditMenu->setChecked(TOGGLE_FREEFORM_SELECTION,
+                                         gSelection->getFreeformSelection());
         };
         myUpdateFunctions[VISUAL_SYNC_ANCHOR] = [] {
             MENU->myVisualSyncMenu->setChecked(

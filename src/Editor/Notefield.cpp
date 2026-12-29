@@ -678,6 +678,64 @@ struct NotefieldImpl : public Notefield {
         return false;
     }
    
+    // Places the three buttons in the region's top right corner, staying on screen
+    // while any of the region is visible.
+    bool getRegionButtonRects(recti (&out)[3]) {
+        if (!gSelection || gChart->isClosed()) return false;
+        SelectionRegion r = gSelection->getSelectedRegion();
+        if (r.isEmpty() || r.endRow <= r.beginRow) return false;
+
+        int fieldX = 0, fieldW = 0, labelH = 0;
+        GetSectionLayoutBounds(fieldX, fieldW, labelH);
+        const int viewTop = gView->getRect().y;
+        const int viewBottom = viewTop + gView->getHeight();
+        int y0 = gView->rowToY(r.beginRow), y1 = gView->rowToY(r.endRow);
+        if (std::max(y0, y1) < viewTop || std::min(y0, y1) >= viewBottom) {
+            return false;
+        }
+        int y = std::max(viewTop, std::min(y0, y1));
+        int w = gSystem->applyScaleFactor(18);
+        // The same right edge as the region highlight.
+        int x = gView->getReceptorCoords().xr - 3 * w;
+        for (int i = 0; i < 3; ++i) out[i] = {x + i * w, y, w, labelH};
+        return true;
+    }
+
+    int getRegionButtonAt(int x, int y) override {
+        recti r[3];
+        if (!getRegionButtonRects(r)) return 0;
+        for (int i = 0; i < 3; ++i) {
+            if (IsInside(r[i], x, y)) return i + 1;
+        }
+        return 0;
+    }
+
+    void drawRegionButtons() {
+        recti r[3];
+        if (!getRegionButtonRects(r)) return;
+        const int glyphs[3] = {SEC_GLYPH_MIRROR_H, SEC_GLYPH_MIRROR_V,
+                               SEC_GLYPH_SHIFT_UP};
+        const char* tips[3] = {"Mirror region horizontally",
+                               "Mirror region vertically",
+                               "Drag up or down to shift the region's notes"};
+        Draw::fill({r[0].x, r[0].y, r[2].x + r[2].w - r[0].x, r[0].h},
+                   RGBAtoColor32(60, 110, 60, 220));
+        vec2i mpos = gSystem->getMousePos();
+        TextStyle ts;
+        ts.textColor = Colors::white;
+        ts.textFlags = Text::MARKUP;  // Turns the glyph tags into icons.
+        for (int i = 0; i < 3; ++i) {
+            if (IsInside(r[i], mpos.x, mpos.y)) {
+                Draw::fill(r[i], Color32a(Colors::white, 60));
+                gSystem->setCursor(Cursor::HAND);
+                GuiMain::setTooltip(tips[i]);
+            }
+            std::string icon = SectionGlyphTag(glyphs[i]);
+            Text::arrange(Text::MC, ts, icon.c_str());
+            Text::draw(vec2i{r[i].x + r[i].w / 2, r[i].y + r[i].h / 2});
+        }
+    }
+
     int getSectionTitleAt(int x, int y) override {
         if (!gSectionMan || gChart->isClosed()) return -1;
         int fieldX = 0, fieldW = 0, labelH = 0;
@@ -789,6 +847,7 @@ struct NotefieldImpl : public Notefield {
             const Section* preview = gSectionMan->getPreviewCopy();
             if (preview) drawPreviewSection(*preview);
             drawSectionLabels();
+            drawRegionButtons();
         }
         drawSnapDiamonds();
 

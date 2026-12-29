@@ -219,6 +219,7 @@ static ActionEntry actionMap[] = {
     E(REQUANTIZE_NOTES),
 
     E(SELECT_REGION),
+    E(TOGGLE_FREEFORM_SELECTION),
     E(SELECT_ALL_STEPS),
     E(SELECT_ALL_MINES),
     E(SELECT_ALL_HOLDS),

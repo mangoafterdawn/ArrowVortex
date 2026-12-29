@@ -52,6 +52,7 @@ struct SelectionImpl : public Selection {
     SelectionRegion myRegion;
     bool myIsSelectingRegion;
     bool myOpenTempoEditor;
+    bool myFreeform = true;
 
     // ================================================================================================
     // SelectionImpl :: constructor and destructor.
@@ -80,6 +81,7 @@ struct SelectionImpl : public Selection {
         XmrNode* selection = settings.child("selection");
         if (selection) {
             selection->get("openTempoEditor", &myOpenTempoEditor);
+            selection->get("freeformSelection", &myFreeform);
         }
     }
 
@@ -88,6 +90,7 @@ struct SelectionImpl : public Selection {
         if (!selection) selection = settings.addChild("selection");
 
         selection->addAttrib("openTempoEditor", myOpenTempoEditor);
+        selection->addAttrib("freeformSelection", myFreeform);
     }
 
     // ================================================================================================
@@ -132,6 +135,7 @@ struct SelectionImpl : public Selection {
 
             auto tempos = selectTempoBoxes(mod, t, b, l, r);
             auto notes = selectNotes(mod, t, b, l, r);
+            if (!myFreeform && (notes > 0 || tempos > 0)) setRegion(0, 0);
 
             if (mod == SELECT_SET) {
                 // Clear the selection region if we didn't select anything.
@@ -300,8 +304,12 @@ struct SelectionImpl : public Selection {
     // ================================================================================================
     // Note selection.
 
-    static void showSelectionResult(SelectModifier mod, int numSelected,
+    void showSelectionResult(SelectModifier mod, int numSelected,
                                     const char* noteName = nullptr) {
+        if (!myFreeform && numSelected > 0 && mod != SELECT_SUB) {
+            setRegion(0, 0);
+            myIsSelectingRegion = false;
+        }
         if (numSelected == 0 && noteName) {
             const char* typeName = (mod == SELECT_SUB ? "deselect" : "select");
             HudNote("There are no %ss to %s.", noteName, typeName);
@@ -438,6 +446,10 @@ struct SelectionImpl : public Selection {
         } else {
             myRegion = {endRow, row};
         }
+        if (!myFreeform && !myRegion.isEmpty()) {
+            gNotes->deselectAll();
+            gTempoBoxes->deselectAll();
+        }
     }
 
     // ================================================================================================
@@ -448,6 +460,17 @@ struct SelectionImpl : public Selection {
         gMenubar->update(Menubar::SELECTION_TEMPO_EDITOR);
     }
     bool getTempoEditor() override { return myOpenTempoEditor; }
+
+    void toggleFreeformSelection() override {
+        myFreeform = !myFreeform;
+        if (!myFreeform && !myRegion.isEmpty()) {
+            gNotes->deselectAll();
+            gTempoBoxes->deselectAll();
+        }
+        gMenubar->update(Menubar::SELECTION_FREEFORM);
+        gEditor->reportChanges(VCM_SELECTION_CHANGED);
+    }
+    bool getFreeformSelection() override { return myFreeform; }
 
 };  // SelectionImpl
 

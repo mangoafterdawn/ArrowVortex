@@ -1,3 +1,4 @@
+#include <Managers/NoteMan.h>
 #include <algorithm>
 #include <cmath>
 
@@ -69,6 +70,12 @@ struct ViewImpl : public View, public InputHandler {
     // Section shift-icon dragging.
     bool myIsDraggingShift = false;
     int myShiftDragSectionId = -1;
+
+    const Chart* myRegionShiftChart = nullptr;  // Set while shifting.
+    NoteList myRegionShiftNotes;
+    SelectionRegion myRegionShiftRegion = {0, 0};
+    int myRegionShiftStartY = 0;
+    int myRegionShiftRows = 0;
 
     int myMoveDragId = 0;
     int myMoveDragPressRow = 0;
@@ -189,6 +196,26 @@ struct ViewImpl : public View, public InputHandler {
             return;
         }
         
+        // Buttons on the selected region.
+        if (evt.button == Mouse::LMB && gNotefield) {
+            int button = gNotefield->getRegionButtonAt(evt.x, evt.y);
+            if (button != 0) {
+                if (button == 3) {
+                    startRegionShift(evt.y);
+                } else {
+                    gEditing->mirrorNotes(button == 1 ? Editing::MIRROR_H
+                                                      : Editing::MIRROR_V);
+                }
+                evt.handled = true;
+                return;
+            }
+        }
+        if (evt.button == Mouse::RMB && myRegionShiftChart) {
+            finishRegionShift(false);
+            evt.handled = true;
+            return;
+        }
+
         if (evt.button == Mouse::LMB && tryStartCropDrag(evt.x, evt.y)) {
             evt.handled = true;
             return;
@@ -244,6 +271,12 @@ struct ViewImpl : public View, public InputHandler {
 
     void onMouseRelease(MouseRelease& evt) override {
         
+        if (myRegionShiftChart && evt.button == Mouse::LMB) {
+            finishRegionShift(true);
+            evt.handled = true;
+            return;
+        }
+
         // Finish moving a section
         if (myMoveDragId > 0 && evt.button == Mouse::LMB) {
             finishMoveDrag(true);
@@ -541,6 +574,93 @@ struct ViewImpl : public View, public InputHandler {
     }
 
     // ============================================================================================
+    // ViewImpl :: region shifting.
+
+    // Works like a section's shift button: notes move in time within the
+    // region, in steps of the current snap (16ths if snapping is off).
+    void startRegionShift(int y) {
+        if (!gChart || gChart->isClosed()) return;
+        myRegionShiftRegion = gSelection->getSelectedRegion();
+        myRegionShiftNotes = gChart->get()->notes;
+        myRegionShiftChart = gChart->get();
+        myRegionShiftStartY = y;
+        myRegionShiftRows = 0;
+    }
+
+    // Splits the original notes into the whole shifted chart and the edit that
+    // produces it. Returns the number of notes pushed out of the region.
+    int buildRegionShift(int rows, NoteList& chartOut, NoteEdit& edit) {
+        const int begin = myRegionShiftRegion.beginRow;
+        const int end = myRegionShiftRegion.endRow;
+        std::vector<Note> result;
+        int dropped = 0;
+        for (const Note& n : myRegionShiftNotes) {
+            if (n.row < begin || n.row > end) {
+                result.push_back(n);
+                continue;
+            }
+            edit.rem.append(n);
+            Note m = n;
+            m.row += rows;
+            m.endrow += rows;
+            if (m.row < begin || m.row > end) {
+                ++dropped;
+                continue;
+            }
+            if (n.endrow <= end) m.endrow = std::min(m.endrow, end);
+            edit.add.append(m);
+            result.push_back(m);
+        }
+        std::sort(result.begin(), result.end(), LessThanRowCol<Note, Note>);
+        for (const Note& n : result) chartOut.append(n);
+        return dropped;
+    }
+
+    void updateRegionShift(int mouseY) {
+        if (!gChart || gChart->get() != myRegionShiftChart) {
+            myRegionShiftChart = nullptr;
+            return;
+        }
+        int quant = (getSnapType() == ST_NONE) ? 16 : getSnapQuant();
+        int stepRows = std::max(1, ROWS_PER_MEASURE / std::max(1, quant));
+        int px = std::max(4, gSystem->applyScaleFactor(10));
+        // Dragging up moves notes earlier, as with sections.
+        int rows = -((myRegionShiftStartY - mouseY) / px) * stepRows;
+        gSystem->setCursor(Cursor::SIZE_NS);
+        if (rows == myRegionShiftRows) return;
+        myRegionShiftRows = rows;
+
+        NoteList shifted;
+        NoteEdit edit;
+        buildRegionShift(rows, shifted, edit);
+        gNotes->replaceAllNotes(shifted);
+    }
+
+    void finishRegionShift(bool commit) {
+        const Chart* chart = myRegionShiftChart;
+        myRegionShiftChart = nullptr;  // Cleared first: the dialog pumps events.
+        if (!gChart || gChart->get() != chart) return;
+        if (myRegionShiftRows == 0) return;
+
+        // Put the chart back, then apply the shift as one undoable edit.
+        gNotes->replaceAllNotes(myRegionShiftNotes);
+        if (!commit) return;
+
+        NoteList shifted;
+        NoteEdit edit;
+        int dropped = buildRegionShift(myRegionShiftRows, shifted, edit);
+        if (dropped > 0 &&
+            gSystem->showMessageDlg(
+                "Shift region",
+                "Notes shifted past the region's edge will be removed. "
+                "Continue?",
+                System::T_YES_NO, System::I_WARNING) != System::R_YES) {
+            return;
+        }
+        gNotes->modify(edit, false, nullptr);
+    }
+
+    // ============================================================================================
     // ViewImpl :: section jumps.
 
     void jumpSection(int direction) override {
@@ -631,6 +751,9 @@ struct ViewImpl : public View, public InputHandler {
 
         if (myMoveDragId > 0) {
             updateMoveDrag(mpos.y);
+        }
+        if (myRegionShiftChart) {
+            updateRegionShift(mpos.y);
         }
 
         if (myIsDraggingShift) {

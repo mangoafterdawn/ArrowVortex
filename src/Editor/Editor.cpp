@@ -271,7 +271,7 @@ struct EditorImpl : public Editor, public InputHandler {
         TempoBoxes::create(settings);
         Waveform::create(settings);
         Statusbar::create(settings);
-        Minimap::create();
+        Minimap::create(settings);
         Menubar::create();
         gSystem->createMenu();
 
@@ -293,6 +293,7 @@ struct EditorImpl : public Editor, public InputHandler {
         saveGeneralSettings(settings);
         gStatusbar->saveSettings(settings);
         gSelection->saveSettings(settings);
+        gMinimap->saveSettings(settings);
         gEditing->saveSettings(settings);
         gWaveform->saveSettings(settings);
         gNotefield->saveSettings(settings);

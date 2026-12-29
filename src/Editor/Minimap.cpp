@@ -80,6 +80,7 @@ struct MinimapImpl : public Minimap {
     recti rect_;
     Texture myImage;
     Mode myMode;
+    bool myShowSections = true;
     int myNotesH;
     double myChartBeginOfs;
     double myChartEndOfs;
@@ -376,7 +377,7 @@ struct MinimapImpl : public Minimap {
         rect = myGetMapRect();
 
         // Draw the sections as translucent areas, later ones on top.
-        if (gSectionMan && gChart->isOpen() && myNotesH > 0) {
+        if (myShowSections && gSectionMan && gChart->isOpen() && myNotesH > 0) {
             std::vector<const Section*> secs;
             for (const Section& s : gSectionMan->getSections()) {
                 secs.push_back(&s);
@@ -443,6 +444,24 @@ struct MinimapImpl : public Minimap {
         Renderer::popScissorRect();
     }
 
+    void toggleShowSections() override {
+        myShowSections = !myShowSections;
+        gMenubar->update(Menubar::VIEW_MINIMAP);
+    }
+
+    bool hasShowSections() const override { return myShowSections; }
+
+    void loadSettings(XmrNode& settings) {
+        XmrNode* minimap = settings.child("minimap");
+        if (minimap) minimap->get("showSections", &myShowSections);
+    }
+
+    void saveSettings(XmrNode& settings) override {
+        XmrNode* minimap = settings.child("minimap");
+        if (!minimap) minimap = settings.addChild("minimap");
+        minimap->addAttrib("showSections", myShowSections);
+    }
+
     void setMode(Mode mode) override {
         myMode = mode;
         gMenubar->update(Menubar::VIEW_MINIMAP);
@@ -458,7 +477,11 @@ struct MinimapImpl : public Minimap {
 
 Minimap* gMinimap = nullptr;
 
-void Minimap::create() { gMinimap = new MinimapImpl; }
+void Minimap::create(XmrNode& settings) {
+    auto* minimap = new MinimapImpl;
+    minimap->loadSettings(settings);
+    gMinimap = minimap;
+}
 
 void Minimap::destroy() {
     delete static_cast<MinimapImpl*>(gMinimap);

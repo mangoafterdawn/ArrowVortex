@@ -660,6 +660,10 @@ bool Action::perform(Type action) {
             break;
         }
 
+        case MINIMAP_TOGGLE_SECTIONS: {
+            gMinimap->toggleShowSections();
+            break;
+        }
         case MINIMAP_SET_NOTES: {
             gMinimap->setMode(Minimap::NOTES);
             break;

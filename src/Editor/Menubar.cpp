@@ -341,6 +341,8 @@ struct MenuBarImpl : public Menubar {
         Item* hViewMm = myMinimapMenu = newMenu();
         add(hViewMm, MINIMAP_SET_NOTES, "Notes");
         add(hViewMm, MINIMAP_SET_DENSITY, "Density");
+        sep(hViewMm);
+        add(hViewMm, MINIMAP_TOGGLE_SECTIONS, "Show sections");
 
         // View > Background menu.
         Item* hViewBg = myBgStyleMenu = newMenu();
@@ -620,6 +622,8 @@ struct MenuBarImpl : public Menubar {
         };
         myUpdateFunctions[VIEW_MINIMAP] = [] {
             auto mode = gMinimap->getMode();
+            MENU->myMinimapMenu->setChecked(MINIMAP_TOGGLE_SECTIONS,
+                                            gMinimap->hasShowSections());
             MENU->myMinimapMenu->setChecked(MINIMAP_SET_NOTES,
                                             mode == Minimap::NOTES);
             MENU->myMinimapMenu->setChecked(MINIMAP_SET_DENSITY,

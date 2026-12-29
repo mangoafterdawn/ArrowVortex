@@ -418,7 +418,7 @@ struct MenuBarImpl : public Menubar {
         add(myViewMenu, TOGGLE_SHOW_NOTES, "Show notes");
         add(myViewMenu, TOGGLE_SHOW_CANDLE_LABELS, "Show candle labels");
         add(myViewMenu, TOGGLE_SHOW_CANDLE_NOTES, "Show candle notes");
-        add(myViewMenu, TOGGLE_SHOW_FACING, "Show facing indicator");
+        add(myViewMenu, TOGGLE_SHOW_FACING, "Show facing strip");
         add(myViewMenu, TOGGLE_CHART_PREVIEW, "Use SM-style preview");
         sep(myViewMenu);
         add(myViewMenu, TOGGLE_REVERSE_SCROLL, "Reverse scroll");

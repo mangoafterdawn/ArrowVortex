@@ -1714,7 +1714,7 @@ struct NotefieldImpl : public Notefield {
         textStyle.fontSize = 11;
         textStyle.textColor = Colors::white;
         textStyle.shadowColor = RGBAtoColor32(0, 0, 0, 180);
-        Text::arrange(Text::MC, textStyle, "C");
+        Text::arrange(Text::MC, textStyle, foot == 1 ? "L" : "R");
         Text::draw(vec2i{(box.x + box.w / 2) - 1, (box.y + box.h / 2) - 1});
     }
 
@@ -1802,77 +1802,42 @@ struct NotefieldImpl : public Notefield {
         }
     }
 
+    // A thin strip left of the notefield, coloured by the facing direction of
+    // each stretch of the chart. Neutral stretches stay dark.
     void drawFacingIndicator() {
         const auto& facing = gChart->getFacing();
         if (facing.empty()) return;
 
-        ChartMan::FacingDir dir = ChartMan::FACING_NONE;
-        if (gView->isTimeBased()) {
-            double t = gView->getCursorTime() + 1e-6;
-            auto it = std::upper_bound(
-                facing.begin(), facing.end(), t,
-                [](double val, const ChartMan::FacingInfo& f) {
-                    return val < f.time;
-                });
-            if (it != facing.begin()) dir = std::prev(it)->dir;
-        } else {
-            int r = gView->getCursorRow();
-            auto it = std::upper_bound(
-                facing.begin(), facing.end(), r,
-                [](int val, const ChartMan::FacingInfo& f) {
-                    return val < f.row;
-                });
-            if (it != facing.begin()) dir = std::prev(it)->dir;
-        }
+        const auto coords = gView->getNotefieldCoords();
+        const recti view = gView->getRect();
+        const int top = view.y;
+        const int bottom = top + gView->getHeight();
+        const int w = gSystem->applyScaleFactor(6);
+        const int x = coords.xl - gView->applyZoom(42) - w;
 
-        const auto coords = gView->getReceptorCoords();
-        const int boxW = gSystem->applyScaleFactor(24);
-        const int boxH = gSystem->applyScaleFactor(18);
-        const int boxX = coords.xl - gView->applyZoom(42) - boxW;
-        const int boxY = myY - boxH / 2;
+        auto toY = [&](int row, double time) {
+            return gView->isTimeBased() ? gView->timeToY(time)
+                                        : gView->rowToY(row);
+        };
+        const int endRow = gSimfile->getEndRow();
 
-        uint32_t fill = Color32(32, 180);
-        uint32_t border = Color32(110, 200);
-        if (dir == ChartMan::FACING_LEFT) {
-            fill = RGBAtoColor32(70, 130, 210, 215);
-            border = RGBAtoColor32(130, 190, 255, 255);
-        } else if (dir == ChartMan::FACING_RIGHT) {
-            fill = RGBAtoColor32(220, 130, 50, 215);
-            border = RGBAtoColor32(255, 190, 110, 255);
-        }
+        for (size_t i = 0; i < facing.size(); ++i) {
+            const auto& f = facing[i];
+            int y0 = toY(f.row, f.time);
+            int y1 = (i + 1 < facing.size())
+                         ? toY(facing[i + 1].row, facing[i + 1].time)
+                         : toY(endRow, gTempo->rowToTime(endRow));
+            int a = std::max(top, std::min(y0, y1));
+            int b = std::min(bottom, std::max(y0, y1));
+            if (b <= a) continue;
 
-        recti box = {boxX, boxY, boxW, boxH};
-        Draw::fill(box, fill);
-        Draw::outline(box, border);
-
-        auto& icons = GuiDraw::getIcons();
-        const int chevSz = gSystem->applyScaleFactor(8);
-        const int cy = box.y + (box.h - chevSz) / 2;
-
-        TextStyle ts;
-        ts.fontSize = 11;
-        ts.textColor = Colors::white;
-        ts.shadowColor = RGBAtoColor32(0, 0, 0, 180);
-
-        if (dir == ChartMan::FACING_LEFT) {
-            Draw::sprite(icons.chevron,
-                         {box.x + gSystem->applyScaleFactor(3), cy, chevSz,
-                          chevSz},
-                         Colors::white, Draw::FLIP_H);
-            Text::arrange(Text::MC, ts, "L");
-            Text::draw(vec2i{box.x + box.w - gSystem->applyScaleFactor(7),
-                             box.y + box.h / 2});
-        } else if (dir == ChartMan::FACING_RIGHT) {
-            Text::arrange(Text::MC, ts, "R");
-            Text::draw(vec2i{box.x + gSystem->applyScaleFactor(7),
-                             box.y + box.h / 2});
-            Draw::sprite(icons.chevron,
-                         {box.x + box.w - chevSz - gSystem->applyScaleFactor(3),
-                          cy, chevSz, chevSz},
-                         Colors::white);
-        } else {
-            Text::arrange(Text::MC, ts, "-");
-            Text::draw(vec2i{box.x + box.w / 2, box.y + box.h / 2});
+            uint32_t color = Color32(32, 180);
+            if (f.dir == ChartMan::FACING_LEFT) {
+                color = RGBAtoColor32(70, 130, 210, 215);
+            } else if (f.dir == ChartMan::FACING_RIGHT) {
+                color = RGBAtoColor32(220, 130, 50, 215);
+            }
+            Draw::fill({x, a, w, b - a}, color);
         }
     }
 

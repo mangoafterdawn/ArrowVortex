@@ -201,11 +201,8 @@ void DialogSections::GroupList::refresh() {
             e.isCopy = false;
             e.color = base->color;
             e.isLabel = base->isLabel;
-            e.name = base->name;
-            // Display number of copies of a base in its name. 
-            //e.name = base->isLabel ? g.name
-            //                        : g.name + " (" +
-            //                              std::to_string(g.copyIds.size()) + ")";
+            e.name = g.name;
+
             e.position = FormatPosition(SectionActiveRange(*base).first,
                                        myOwner->myDisplayType);
             e.mods = base->mods;

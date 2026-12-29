@@ -69,6 +69,7 @@ class DialogChartProperties : public EditorDialog {
     bool myCompressedBreakdown = false;
     bool myShowCandleGraph = true;
     bool mySplitCandleGraph = false;
+    int myAntialiasing = 3;  // None, 2x, 4x, 8x.
 
     int myRating = 1, myDifficulty = 0, myStyle = 0;
 
@@ -117,6 +118,7 @@ class DialogChartProperties::GraphWidget : public GuiWidget {
 
     void setShowCandles(bool show);
     void setSplitCandlesLR(bool split);
+    void setSamples(int samples) { mySamples = samples; }
     void updateGraph();
     void onDraw() override;
     void onTick() override;
@@ -150,7 +152,8 @@ class DialogChartProperties::GraphWidget : public GuiWidget {
     bool myShowCandles = true;
     bool mySplitLR = false;
     std::vector<int> data;
-    static constexpr int NPS_SAMPLES = 8;  // Slices per pixel column.
+    static constexpr int MAX_SAMPLES = 8;
+    int mySamples = MAX_SAMPLES;  // Slices per pixel column; 1 is off.
     std::vector<float> columns;            // NPS area height per slice.
     PolyMesh myCandleMeshCombined;
     PolyMesh myCandleMeshLeft;

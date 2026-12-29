@@ -64,6 +64,7 @@ void DialogChartProperties::saveSettings(XmrNode& options) const {
     }
     options.addAttrib("showCandleGraph", myShowCandleGraph);
     options.addAttrib("splitCandleGraph", mySplitCandleGraph);
+    options.addAttrib("npsAntialiasing", static_cast<long>(myAntialiasing));
 }
 
 void DialogChartProperties::loadSettings(const XmrNode& options) {
@@ -73,6 +74,7 @@ void DialogChartProperties::loadSettings(const XmrNode& options) {
     }
     myShowCandleGraph = options.get("showCandleGraph", true);
     mySplitCandleGraph = options.get("splitCandleGraph", false);
+    myAntialiasing = std::clamp(options.get("npsAntialiasing", 3), 0, 3);
     myUpdateGraph();
 }
 
@@ -686,7 +688,7 @@ void DialogChartProperties::GraphWidget::updateGraph() {
     // Supersampled: each pixel is split into narrow slices, which are drawn as
     // coverage. A break shorter than a pixel then fades that pixel instead of
     // disappearing.
-    const int numSlices = std::max(0, scale_width) * NPS_SAMPLES;
+    const int numSlices = std::max(0, scale_width) * mySamples;
     std::vector<double> colNotes(numSlices, 0.0);
     const double pxPerSec = numSlices / endTime;  // Slices per second.
     for (int i = 0; i < buckets; ++i) {
@@ -706,6 +708,8 @@ void DialogChartProperties::GraphWidget::updateGraph() {
         const double nps = colNotes[x] * pxPerSec;
         columns[x] = static_cast<float>(
             std::min<double>(height_, nps / peak * height_));
+        // With anti-aliasing off, edges stay on whole pixels.
+        if (mySamples == 1) columns[x] = std::round(columns[x]);
     }
 
     if (!myShowCandles || gChart->isClosed()) return;
@@ -780,16 +784,16 @@ void DialogChartProperties::GraphWidget::onTick() {
 void DialogChartProperties::GraphWidget::drawNpsArea() {
     const uint32_t fill = Color32(80, 80, 80, 255);
     auto batch = Renderer::batchC();
-    const int width = static_cast<int>(columns.size()) / NPS_SAMPLES;
+    const int width = static_cast<int>(columns.size()) / mySamples;
     for (int i = 0; i < width; ++i) {
-        float h[NPS_SAMPLES];
-        std::copy_n(columns.begin() + i * NPS_SAMPLES, NPS_SAMPLES, h);
-        std::sort(h, h + NPS_SAMPLES);
+        float h[MAX_SAMPLES];
+        std::copy_n(columns.begin() + i * mySamples, mySamples, h);
+        std::sort(h, h + mySamples);
 
         const int x = rect_.x + i;
         const int bottom = rect_.y + height_;
         const int solid = static_cast<int>(h[0]);  // Covered by every slice.
-        const int top = static_cast<int>(std::ceil(h[NPS_SAMPLES - 1]));
+        const int top = static_cast<int>(std::ceil(h[mySamples - 1]));
         if (solid > 0) {
             Draw::fill(&batch, {x, bottom - solid, 1, solid}, fill);
         }
@@ -798,11 +802,12 @@ void DialogChartProperties::GraphWidget::drawNpsArea() {
         int runStart = solid, runAlpha = 0;
         for (int row = solid; row <= top; ++row) {
             float covered = 0.0f;
-            for (float v : h) {
-                covered += std::clamp(v - static_cast<float>(row), 0.0f, 1.0f);
+            for (int s = 0; s < mySamples; ++s) {
+                covered +=
+                    std::clamp(h[s] - static_cast<float>(row), 0.0f, 1.0f);
             }
             const int alpha =
-                static_cast<int>(std::lround(covered * 255.0f / NPS_SAMPLES));
+                static_cast<int>(std::lround(covered * 255.0f / mySamples));
             if (alpha == runAlpha) continue;
             if (runAlpha > 0) {
                 Draw::fill(&batch, {x, bottom - row, 1, row - runStart},
@@ -868,6 +873,17 @@ void DialogChartProperties::myCreateGraph() {
         mySplitCandleCheck->value.bind(&mySplitCandleGraph);
         mySplitCandleCheck->onChange.bind(
             this, &DialogChartProperties::myUpdateGraph);
+
+        myLayout.row().col(90).col(70);
+        auto antialiasing = myLayout.add<WgCycleButton>("Anti-aliasing");
+        antialiasing->addItem("None");
+        antialiasing->addItem("2x");
+        antialiasing->addItem("4x");
+        antialiasing->addItem("8x");
+        antialiasing->value.bind(&myAntialiasing);
+        antialiasing->onChange.bind(this,
+                                    &DialogChartProperties::myUpdateGraph);
+        antialiasing->setTooltip("Smoothing of the note density graph.");
     });
 }
 
@@ -875,6 +891,7 @@ void DialogChartProperties::myUpdateGraph() {
     mySplitCandleCheck->setEnabled(gChart->isOpen() && myShowCandleGraph);
     myGraph->setShowCandles(myShowCandleGraph);
     myGraph->setSplitCandlesLR(mySplitCandleGraph);
+    myGraph->setSamples(1 << myAntialiasing);
     myGraph->updateGraph();
 }
 
